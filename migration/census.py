@@ -315,9 +315,40 @@ print(f"experiment directories: {len(exps)}")
 for k, v in stats.items():
     print(f"  {k}: {v}")
 print(f"  secondary forward input sets (input.*): {secondary}")
-use_mnc = sorted({"/".join(p.split("/")[1:3]) for p in exp_files
-                  if re.search(r"/input[^/]*/data\.pkg$", p) and re.search(r"^\s*useMNC\s*=\s*\.TRUE\.", text(p), re.I | re.M)})
-print(f"  input sets switching MNC on at run time (useMNC=.TRUE. in data.pkg): {len(use_mnc)}")
+exp_file_set = set(exp_files)
+
+
+def effective(exp, inp, name):
+    """Namelist file NAME as input set INP of EXP sees it, '#' comment lines removed:
+    a secondary input set takes every file it lacks from the primary one."""
+    for d in (inp, "input"):
+        rel = f"verification/{exp}/{d}/{name}"
+        if rel in exp_file_set:
+            return "\n".join(l for l in text(rel).splitlines() if not l.lstrip().startswith("#"))
+    return ""
+
+
+def namelist_flag(body, name, default):
+    found = re.findall(rf"^\s*{name}\s*=\s*\.(TRUE|FALSE)\.", body, re.I | re.M)
+    return found[-1].upper() == "TRUE" if found else default
+
+
+mnc_sets = mnc_outdir = mnc_monitor_only = 0
+for e in exps:
+    s = subdirs[e]
+    if not ("code" in s and "input" in s):
+        continue
+    for inp in ["input"] + sorted(d for d in s if d.startswith("input.")):
+        if not namelist_flag(effective(e, inp, "data.pkg"), "useMNC", False):
+            continue
+        body = effective(e, inp, "data.mnc")
+        exclusive = not namelist_flag(body, "outputTypesInclusive", False)
+        mnc_sets += 1
+        mnc_outdir += namelist_flag(body, "mnc_use_outdir", False)
+        mnc_monitor_only += namelist_flag(body, "monitor_mnc", True) and exclusive
+print(f"  forward input sets switching MNC on at run time (effective data.pkg): {mnc_sets}")
+print(f"    writing NetCDF into an output subdirectory: {mnc_outdir}")
+print(f"    writing monitor statistics to NetCDF only (no %MON lines): {mnc_monitor_only}")
 shadow = collections.Counter()
 ee_all = ee_names | {pathlib.Path(p).name for p in ee_inc}
 for p in exp_files:

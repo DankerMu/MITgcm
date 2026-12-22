@@ -72,7 +72,7 @@ What this route cannot deliver: C++ ownership of the time loop (the AD tools nee
 
 ## Build and test census
 
-- Experiments (§H): 65 directories, 55 forward, 68 secondary input sets, 16 TAF adjoint, 9 Tapenade adjoint; 53 carry an MPI size header; 13 compile `exch2`; 25 input sets switch NetCDF output on. The coupled `cpl_aim+ocn` is not one of the 55: it has three code directories (atmosphere, ocean, coupler) instead of `code/`.
+- Experiments (§H): 65 directories, 55 forward, 68 secondary input sets, 16 TAF adjoint, 9 Tapenade adjoint; 53 carry an MPI size header; 13 compile `exch2`; 23 forward input sets switch NetCDF output on, counted on the effective input set (a secondary set takes missing files from the primary). The coupled `cpl_aim+ocn` is not one of the 55: it has three code directories (atmosphere, ocean, coupler) instead of `code/`.
 - Runnable here today: `make check` (static guards), `make test-guardrails` (36 cases), `make compare` (one experiment, single process, one thread). No C++ unit-test runner, no MPI run, no multi-thread run, no coupled run, no adjoint build.
 - Reference built on the cluster so far: 1 of 55 forward experiments (`tutorial_barotropic_gyre`).
 
@@ -114,7 +114,7 @@ What the probe does not show: its C++ driver still called the Fortran `THE_MODEL
   - **Multi-thread leg**: multi-threaded runs must keep working and the judge runs one thread.
   - **Secondary input sets**: 68 are in scope and `scripts/oracle/job.sh` runs only `code/` with `input/`.
   - **Coupled experiment**: `cpl_aim+ocn` needs three executables under MPI and `job.sh` builds one.
-  - **NetCDF output**: 25 input sets write it into subdirectories, which the comparator refuses.
+  - **NetCDF output**: 23 forward input sets write it into subdirectories, which the comparator refuses; all 23 keep their monitor statistics in STDOUT.
   - **STDOUT beyond `%MON`**: the messages family (6 files, 3341 lines) mostly writes text the judge does not read.
   - **Reference sweep**: 54 forward experiments have never been built on the cluster.
   - **Adjoint**: no AD tool is in the loop and no adjoint compare exists; this blocks cutover, not the start.
