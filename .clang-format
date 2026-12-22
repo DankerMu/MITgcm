@@ -1,0 +1,8 @@
+# Formatting for the C++ framework under cxx/. Enforced by `make fmt-check`
+# (scripts/guards/check-format.sh); `make fmt` rewrites in place.
+BasedOnStyle: LLVM
+# c++17 is the framework's language standard (constraints.yaml stack.cxx_standard).
+Standard: c++17
+# 100 instead of LLVM's 80: stencil expressions over three array indices do not
+# fit 80 columns without breaks that hide the stencil's shape.
+ColumnLimit: 100
