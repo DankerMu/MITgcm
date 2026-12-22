@@ -17,9 +17,16 @@ mkdir -p "$job_tools" "$job_source"
 #   JOB_COMPILER  version that gfortran reports
 #   JOB_CPU       model name that lscpu reports
 #   JOB_BUILDS    file that gets one line per build: ref or cand
+#   JOB_OPTIONS   file that gets one line per genmake2 call: its options
+#   JOB_MEET      directory where a build waits until two of its role are there;
+#                 "released" in it gets the role of each build whose checkout
+#                 still existed after the wait. Empty: no waiting.
+#   JOB_TRIES     bound of each wait, in steps of 0.2 s: a job that never comes
+#                 must fail the case, not hang the self-test
 #   JOB_MODEL     the fake model; every build links to this one file, because
 #                 macOS takes 0.4 s to check each new executable on its first run
 export JOB_COMPILER=13.3.0 JOB_CPU="Fixture CPU 1" JOB_BUILDS="$job_root/builds" JOB_MODEL="$job_root/mitgcmuv"
+export JOB_OPTIONS="$job_root/options" JOB_MEET="" JOB_TRIES=50
 cat > "$job_tools/make" <<'STUB'
 #!/bin/sh
 case "${0##*/} ${1:-}" in
@@ -29,9 +36,24 @@ case "${0##*/} ${1:-}" in
   "make depend") [ -f Makefile ] && touch .depend ;;
   "make -j"*)
     case "$PWD" in
-      */src/ref-*) echo ref >> "$JOB_BUILDS" ;;
-      */src/cand-*) echo cand >> "$JOB_BUILDS" ;;
+      */src/job.*/ref/*) role=ref ;;
+      */src/job.*/cand/*) role=cand ;;
     esac
+    echo "$role" >> "$JOB_BUILDS"
+    # genmake2 writes into the root of the tree, so that is what must not be shared.
+    root="${PWD%/verification/*}"
+    mkdir "$root/occupied" || { echo "stub make: another build is using this checkout"; exit 2; }
+    trap 'rmdir "$root/occupied"' EXIT
+    if [ -n "$JOB_MEET" ]; then
+      touch "$JOB_MEET/$role.$$"
+      tries=0
+      while set -- "$JOB_MEET/$role".*; [ "$#" -lt 2 ]; do
+        tries=$((tries + 1))
+        [ "$tries" -le "$JOB_TRIES" ] || { echo "stub make: no second $role build arrived"; exit 2; }
+        sleep 0.2
+      done
+      [ ! -d "$root/verification" ] || echo "$role" >> "$JOB_MEET/released"
+    fi
     [ -f .depend ] || exit 2
     if [ -f ../code/broken.F ]; then
       echo "stub make: broken.F does not compile"
@@ -47,7 +69,8 @@ esac
 STUB
 # The fake model reads its inputs by name in the run directory, as the real one
 # does, so it also depends on job.sh linking them there. The files crash,
-# unknown_output and prepared.log switch on one behaviour each.
+# unknown_output and prepared.log switch on one behaviour each, and so do
+# subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
 echo "ran in $PWD"
@@ -56,6 +79,8 @@ echo "%MON eta_max = $(cat data)"
 cat data > Eta.0000000010.data
 echo " nDims = [   2 ];" > Eta.0000000010.meta
 [ ! -f unknown_output ] || echo "netcdf" > diag.nc
+[ ! -f subdirectory ] || mkdir empty
+[ ! -f unreadable ] || { touch locked.log && chmod 000 locked.log; }
 if [ -f crash ]; then
   echo "fixture crash" >&2
   exit 1
@@ -75,10 +100,11 @@ mkdir -p "$job_exp/code" "$job_exp/input" "$job_exp/build" "$job_exp/run" "$job_
 echo "C     fixture" > "$job_exp/code/SIZE.h"
 echo "1.25" > "$job_exp/input/data"
 for dir in build run; do printf '*\n!.gitignore\n' > "$job_exp/$dir/.gitignore"; done
+cp -R "$job_exp" "$job_source/verification/exp2"
 echo "FFLAGS=-O2" > "$job_source/tools/build_options/fixture_a"
 echo "FFLAGS=-O3" > "$job_source/tools/build_options/fixture_b"
 # Like the real one, the fake genmake2 rejects an argument that is not an option,
-# also an empty one. Its Makefile records the options it was called with.
+# also an empty one. It records the options it was called with.
 cat > "$job_source/tools/genmake2" <<'FAKE'
 #!/bin/sh
 [ "$1" = -mods=../code ] && [ -f "${2#-of=}" ] || exit 1
@@ -90,7 +116,7 @@ for option in "$@"; do
     *) echo "Error: unrecognized argument: $option"; exit 1 ;;
   esac
 done
-echo "options: $options" > Makefile
+echo "options: $options" | tee -a "$JOB_OPTIONS" > Makefile
 FAKE
 chmod +x "$job_source/tools/genmake2"
 job_git init --quiet .
@@ -125,6 +151,10 @@ candidate_job unknown input/unknown_output "yes"
 job_unknown=$job_sha
 candidate_job prepare input/prepare_run '#!/bin/sh' 'echo 7 > prepared.log'
 job_prepare=$job_sha
+candidate_job subdirectory input/subdirectory "yes"
+job_subdirectory=$job_sha
+candidate_job unreadable input/unreadable "yes"
+job_unreadable=$job_sha
 job_git checkout --quiet pin
 job_git rm -r --quiet verification/exp1/input
 commit_job no-input
@@ -132,20 +162,54 @@ job_no_input=$job_sha
 
 # ── Helpers ────────────────────────────────────────────────────
 # fresh_job NAME — an empty work directory, $job_dir, holding only repo.git.
+# $job_meet is the meeting place of its concurrent jobs. $job_foreign lists what
+# others left in src/ and as temporary cache entries, which a job must not touch.
 fresh_job() {
-  job_dir="$job_root/$1"
-  mkdir "$job_dir"
+  job_dir="$job_root/$1" job_meet="$job_root/$1.meet" job_foreign=""
+  mkdir "$job_dir" "$job_meet"
   git clone --quiet --bare "$job_source" "$job_dir/repo.git" || exit 1
+}
+
+# prepare_job DIR EXP PIN CAND... — the first half of submit_job.
+prepare_job() {
+  job_out="$1/jobs/$2/input/single/$4"
+  mkdir -p "$job_out" && cp "$fx/scripts/oracle/compare-runs.py" "$job_out/" || return 125
+  rm -f "$job_out/verdict"
 }
 
 # submit_job DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS — prepare the job
 # directory, $job_out, as hpc.sh does on the cluster, then run job.sh with these
 # arguments. /bin/bash is what its first line names: 3.2 on macOS.
 submit_job() {
-  job_out="$1/jobs/$2/$4"
-  mkdir -p "$job_out" && cp "$fx/scripts/oracle/compare-runs.py" "$job_out/" || return 125
-  rm -f "$job_out/verdict"
+  prepare_job "$@" || return 125
   (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@")
+}
+
+# start_job EXP CAND — a compare job in the background; the execs make $! the
+# shell of job.sh itself. The main script's EXIT trap ends what is not waited for.
+start_job() {
+  prepare_job "$job_dir" "$1" "$job_pin" "$2" || exit 1
+  (cd "$job_dir" && exec env PATH="$job_tools:$PATH" JOB_MEET="$job_meet" JOB_BUILDS="$job_meet/builds" \
+    /bin/bash "$fx/scripts/oracle/job.sh" "$job_dir" "$1" "$job_pin" "$2" fixture_a 2 compare "") \
+    > "$job_meet/$1-$2.log" 2>&1 &
+}
+
+# ended_job EXP CAND STATUS — a background job after its wait, for expect_job. Its
+# builds are in $job_meet/builds, so expect_job itself sees none.
+ended_job() {
+  job_out="$job_dir/jobs/$1/input/single/$2"
+  cat "$job_meet/$1-$2.log"
+  return "$3"
+}
+
+# kept_job COUNT ENTRY... — the cache of the pin has COUNT directories, each with
+# a fingerprint, and in all of them together exactly these EXP/INPUT/RUNMODE.
+kept_job() {
+  found=$(cd "$job_dir/cache/$job_pin" && find . -mindepth 4 -maxdepth 4 | cut -d / -f 3- | sort)
+  echo "entries: $found"
+  [ "$(find "$job_dir/cache/$job_pin" -mindepth 1 -maxdepth 1 | wc -l)" -eq "$1" ] &&
+    [ "$(find "$job_dir/cache/$job_pin"/*/fingerprint -size +0 | wc -l)" -eq "$1" ] &&
+    [ "$found" = "$(printf '%s\n' "${@:2}")" ]
 }
 
 # run_job MODE CAND — submit_job with the settings of the current case.
@@ -159,7 +223,8 @@ run_job() {
 # exactly STATUS, record VERDICT as the first line of the verdict file and DETAIL
 # within the second (VERDICT "none": no such file), build exactly BUILDS ("ref",
 # "cand", "ref cand" or "") and print every line of TEXTS, each as a substring.
-# A line of TEXTS that starts with "!" must not be printed.
+# A line of TEXTS that starts with "!" must not be printed. After every job, src/
+# is empty and the cache holds no temporary entry, apart from $job_foreign.
 expect_job() {
   name="job: $1" want_rc="$2" want_verdict="$3" want_detail="$4" want_builds="$5" texts="$6"
   shift 6
@@ -179,6 +244,8 @@ expect_job() {
   fi
   got=$(paste -sd ' ' "$JOB_BUILDS")
   [ "$got" = "$want_builds" ] || why="$why; built \"$got\", expected \"$want_builds\""
+  got=$(cd "$job_dir" && find src cache -path 'src/*' -prune -print -o -name '.tmp.*' -print 2> /dev/null)
+  [ "$got" = "$job_foreign" ] || why="$why; left behind \"$got\", expected \"$job_foreign\""
   while IFS= read -r text; do
     case "$text" in
       !*) case "$out" in *"${text#!}"*) why="$why; printed \"${text#!}\"" ;; esac ;;
@@ -201,7 +268,7 @@ job_cached="reference for exp1 at $job_pin is cached for this compiler and CPU"
 job_ready="reference for exp1 at $job_pin is ready"
 fresh_job cache
 expect_job "J1 reference built in an empty work directory" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
-expect_accept "job: J1 fingerprint recorded" test -s "$job_dir/state/exp1/ref-$job_pin.env"
+expect_accept "job: J1 fingerprint and entry recorded" kept_job 1 exp1/input/single
 expect_job "J2 same fingerprint, reference reused" 0 PASS "$job_ready" "" "$job_cached" run_job ref "$job_pin"
 # Each change stays in place for the next case, so every case differs from the
 # recorded fingerprint in one item only.
@@ -213,35 +280,36 @@ job_flags="-ieee"
 expect_job "J3 other genmake2 options, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
 job_optfile=fixture_b
 expect_job "J3 other optfile, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
-job_ref_exp="$job_dir/src/ref-$job_pin/verification/exp1"
-expect_accept "job: J3 genmake2 got the optfile and the extra options" grep -qxF -- \
-  "options: -mods=../code -of=../../../tools/build_options/fixture_b -ieee" "$job_ref_exp/build/Makefile"
-rm "$job_ref_exp/run/output.txt"
-expect_job "J2 same fingerprint but no reference output, rebuilt" 0 PASS "$job_ready" ref "$job_built" \
-  run_job ref "$job_pin"
+expect_accept "job: J3 genmake2 got the optfile and the extra options" test "$(tail -n 1 "$JOB_OPTIONS")" = \
+  "options: -mods=../code -of=../../../tools/build_options/fixture_b -ieee"
 # The word without a dash changes the fingerprint and makes genmake2 fail, so
 # make is never reached and no build is counted.
 expect_job "J7 rebuild of a cached reference fails" 2 ERROR "the reference build or run failed" "" \
   "build failed in
 unrecognized argument: ieee" submit_job "$job_dir" exp1 "$job_pin" "$job_pin" fixture_b 2 ref ieee
-expect_accept "job: J7 the old fingerprint is gone" test ! -e "$job_dir/state/exp1/ref-$job_pin.env"
+expect_accept "job: L4 L8 one entry per fingerprint, none for the failed one" kept_job 5 exp1/input/single{,,,,}
+JOB_COMPILER=13.3.0 JOB_CPU="Fixture CPU 1" job_flags="" job_optfile=fixture_a
+expect_job "L4 first fingerprint again, reused" 0 PASS "$job_ready" "" "$job_cached" run_job ref "$job_pin"
 
 # ── Candidates ─────────────────────────────────────────────────
 fresh_job compare
 expect_job "J4 candidate reproduces the pin" 0 PASS \
   "candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 2 state files identical." \
-  "ref cand" "$job_built" run_job compare "$job_same"
+  "ref cand" "$job_built
+oracle: removed the checkouts of this job" run_job compare "$job_same"
 job_kept="$job_out/verdict"
+expect_accept "job: L1 fingerprint and entry kept" kept_job 1 exp1/input/single
+job_entry=$(cd "$job_dir" && echo "cache/$job_pin"/*/exp1/input/single)
+expect_accept "job: L2 the entry is the run directory without its links" test \
+  "$(LC_ALL=C ls -A "$job_dir/$job_entry" | paste -sd ' ' -)" = \
+  ".gitignore Eta.0000000010.data Eta.0000000010.meta output.txt stderr.txt"
 expect_job "J10 reference cached, only the candidate built" 0 PASS "reproduces pin" cand \
   "$job_cached" run_job compare "$job_same"
-touch "$job_dir/src/cand-$job_same/marker"
 expect_job "J10 same candidate once more, only the candidate rebuilt" 0 PASS "reproduces pin" cand \
   "$job_cached" run_job compare "$job_same"
-expect_accept "job: J10 the candidate was checked out again" test ! -e "$job_dir/src/cand-$job_same/marker"
 expect_job "J5 candidate with another output" 1 FAIL "candidate $job_different differs from pin $job_pin" cand \
   "monitor line 1 differs: expected \"%MON eta_max = 1.25\", got \"%MON eta_max = 1.26\"
 Eta.0000000010.data  state file differs byte-for-byte" run_job compare "$job_different"
-expect_accept "job: J13 checkout of the previous candidate removed" test ! -e "$job_dir/src/cand-$job_same"
 expect_accept "job: J13 verdict of the previous candidate kept" grep -qx PASS "$job_kept"
 expect_job "J6 candidate does not build" 1 FAIL "the candidate build or run failed" cand \
   "build failed in
@@ -258,8 +326,12 @@ expect_job "J12 candidate with an unknown output file" 2 ERROR \
 diag.nc  matches neither" run_job compare "$job_unknown"
 expect_job "J14 prepare_run changes the output" 1 FAIL "candidate $job_prepare differs from pin $job_pin" cand \
   "monitor line count: expected \"1\", got \"2\"" run_job compare "$job_prepare"
-expect_accept "job: J14 prepare_run ran in the run directory" \
-  test -f "$job_dir/src/cand-$job_prepare/verification/exp1/run/prepare_run.log"
+job_missing=1234567890123456789012345678901234567890
+expect_job "L14 candidate not in the repository" 2 ERROR "could not check out the candidate $job_missing" "" \
+  "!has no code/ and input/ directory" run_job compare "$job_missing"
+expect_job "L14 pin not in the repository" 2 ERROR \
+  "could not read tools/build_options/fixture_a at the oracle pin $job_missing" "" \
+  "!has no code/ and input/ directory" submit_job "$job_dir" exp1 "$job_missing" "$job_same" fixture_a 2 compare ""
 
 # ── Wrong arguments, broken reference ──────────────────────────
 expect_job "J9 unknown mode" 2 ERROR 'unknown mode "both"' "" "$job_cached" run_job both "$job_same"
@@ -269,4 +341,78 @@ expect_job "J9 seven arguments" 2 none "" "" "usage: job.sh DIR EXP PIN CAND OPT
 fresh_job broken-pin
 expect_job "J7 reference does not build" 2 ERROR "the reference build or run failed" ref "build failed in" \
   submit_job "$job_dir" exp1 "$job_broken" "$job_broken" fixture_a 2 ref ""
-expect_accept "job: J7 no fingerprint recorded" test ! -e "$job_dir/state/exp1/ref-$job_broken.env"
+expect_accept "job: J7 L8 nothing cached" test ! -e "$job_dir/cache"
+
+# ── Cache entries ──────────────────────────────────────────────
+fresh_job unreadable
+expect_job "L15 reference output cannot be copied" 2 ERROR "could not copy the reference output to the cache" ref "" \
+  submit_job "$job_dir" exp1 "$job_unreadable" "$job_unreadable" fixture_a 2 ref ""
+expect_accept "job: L15 no entry" test -z "$(find "$job_dir/cache" -name single)"
+fresh_job subdirectory
+expect_job "L16 subdirectory in the reference output" 2 ERROR "the comparator could not compare the runs" "ref cand" \
+  "unrecognized output files" submit_job "$job_dir" exp1 "$job_subdirectory" "$job_pin" fixture_a 2 compare ""
+fresh_job foreign
+job_foreign="${job_entry%/*}/.tmp.other"
+mkdir -p "$job_dir/$job_foreign" && echo "%MON eta_max = 9" > "$job_dir/$job_foreign/output.txt"
+expect_job "L10 unfinished entry, not used" 0 PASS "reproduces pin" "ref cand" "$job_built" run_job compare "$job_same"
+mkdir "$job_dir/src/job.other"
+job_foreign="src/job.other
+$job_foreign"
+expect_job "L13 directory of another job, kept" 0 PASS "reproduces pin" cand "$job_cached" run_job compare "$job_same"
+
+# The layout before the cache: neither read nor removed.
+job_old="$job_root/old"
+mkdir -p "$job_old/state/exp1" "$job_old/src/ref-$job_pin/verification/exp1/run" "$job_old/jobs/exp1/$job_same"
+cp "$job_dir/${job_entry%/exp1/*}/fingerprint" "$job_old/state/exp1/ref-$job_pin.env"
+echo "%MON eta_max = 9" > "$job_old/src/ref-$job_pin/verification/exp1/run/output.txt"
+printf 'FAIL\nold\n' > "$job_old/jobs/exp1/$job_same/verdict"
+fresh_job old-layout
+cp -R "$job_old/." "$job_dir/"
+job_foreign="src/ref-$job_pin"
+expect_job "L12 old layout, not used" 0 PASS "reproduces pin" "ref cand" "$job_built" run_job compare "$job_same"
+for dir in state src "jobs/exp1/$job_same"; do
+  expect_accept "job: L12 old ${dir%%/*}/ kept" diff -r "$job_old/$dir" "$job_dir/$dir"
+done
+
+# ── Concurrent jobs ────────────────────────────────────────────
+# pair_job EXP CAND EXP CAND — two jobs at once; their statuses go to $job_rc1, $job_rc2.
+pair_job() {
+  start_job "$1" "$2"
+  job_pid=$!
+  start_job "$3" "$4"
+  wait $!
+  job_rc2=$?
+  wait "$job_pid"
+  job_rc1=$?
+}
+fresh_job two-candidates
+pair_job exp1 "$job_same" exp1 "$job_different"
+expect_job "L5 two candidates at once, the one that reproduces" 0 PASS "candidate $job_same reproduces pin" "" \
+  "$job_built" ended_job exp1 "$job_same" "$job_rc1"
+expect_job "L5 two candidates at once, the one that differs" 1 FAIL "candidate $job_different differs from pin" "" \
+  "$job_built" ended_job exp1 "$job_different" "$job_rc2"
+expect_accept "job: L5 one entry" kept_job 1 exp1/input/single
+expect_accept "job: L5 four builds" test "$(sort "$job_meet/builds" | paste -sd ' ' -)" = "cand cand ref ref"
+fresh_job two-experiments
+pair_job exp1 "$job_different" exp2 "$job_different"
+expect_job "L6 two experiments at once, the one that differs" 1 FAIL "exp1: candidate $job_different differs" "" \
+  "$job_built" ended_job exp1 "$job_different" "$job_rc1"
+expect_job "L6 two experiments at once, the one that reproduces" 0 PASS "exp2: candidate $job_different reproduces" "" \
+  "reference for exp2 at $job_pin built and run" ended_job exp2 "$job_different" "$job_rc2"
+expect_accept "job: L6 two entries" kept_job 1 exp1/input/single exp2/input/single
+
+fresh_job terminated
+start_job exp1 "$job_same"
+tries=0
+until ls "$job_meet"/ref.* > /dev/null 2>&1 || [ "$tries" -ge "$JOB_TRIES" ]; do
+  tries=$((tries + 1))
+  sleep 0.2
+done
+kill -TERM $!
+sleep 0.5 # without its TERM handler, job.sh is deleting the checkout now
+touch "$job_meet/ref.release"
+wait $!
+expect_job "L11 terminated during the reference build" 143 none "" "" "removed the checkouts" \
+  ended_job exp1 "$job_same" $?
+expect_accept "job: L11 the checkout outlived the build" grep -qx ref "$job_meet/released"
+expect_accept "job: L11 nothing cached" test ! -e "$job_dir/cache"

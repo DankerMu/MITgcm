@@ -8,12 +8,19 @@
 # constraints.yaml, hooks and scripts, so it tests the working tree as it is
 # (committed or not) and never asserts against live-repo state. Guards are
 # invoked through `make`, the same entry path the hooks and CI use.
-# bash 3.2 compatible. Starts no background process, so there is nothing to reap.
+# bash 3.2 compatible. Only the concurrent oracle job cases start background
+# processes; whichever still run when this script exits are ended before $tmp goes.
 set -u
 
 repo_root="$(git rev-parse --show-toplevel)" || exit 1
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/guardrails.XXXXXX")" || exit 1
-trap 'rm -rf "$tmp"' EXIT
+reap() {
+  pids=$(jobs -p)
+  # shellcheck disable=SC2086  # intended: one argument per process
+  [ -z "$pids" ] || { kill $pids; wait $pids; } 2> /dev/null
+  rm -rf "$tmp"
+}
+trap reap EXIT
 fx="$tmp/repo"
 
 pass=0
@@ -393,6 +400,8 @@ expect_oracle "oracle output: compare on first use, log redacted, banner dropped
   "Submitted batch job 4711
 $job_log
 oracle: PASS — $detail" bash $hpc compare exp1
+expect_accept "oracle driver: L9 verdict under experiment, input set, run mode and commit" \
+  test -f "$tmp/scratch/zoltan/oracle/jobs/exp1/input/single/$(git rev-parse HEAD)/verdict"
 
 {
   printf '%s\n' "alias hidden-alias" "dir $tmp/scratch/zoltan/oracle" "dir $(cd "$tmp/lustre" && pwd -P)/zoltan/oracle"
