@@ -89,7 +89,7 @@ printf '      SUBROUTINE PKGDEMO\n      END\n' > pkg/demo/pkgdemo.F
 echo "reference output" > verification/exp1/results/output.txt
 mkdir -p verification/exp1/code && echo "C     fixture" > verification/exp1/code/SIZE.h
 cp -R "$repo_root/scripts" "$repo_root/.git-hooks" .
-cp "$repo_root/Makefile" "$repo_root/constraints.yaml" "$repo_root/.clang-format" .
+cp "$repo_root/Makefile" "$repo_root/constraints.yaml" "$repo_root/.clang-format" "$repo_root/.gitignore" .
 git add -A && git commit --quiet -m "chore: fixture base" || { echo "FATAL: fixture commit failed" >&2; exit 1; }
 rewrite_constraint '^    pin: .*$' "    pin: \"$(git rev-parse HEAD)\""
 rewrite_constraint '^    size_violations: .*$' '    size_violations: 0'
@@ -269,7 +269,185 @@ expect_reject "oracle driver without connection settings (fails loud)" "MITGCM_H
 expect_reject "oracle driver passes local validation, stops at the unreachable host" "cannot reach" \
   env MITGCM_HPC_HOST=unreachable.invalid MITGCM_HPC_DIR=/nowhere bash scripts/oracle/hpc.sh compare exp1
 
-# ── 16. Every violation is gone again ──────────────────────────
+# ── 16. Oracle driver output holds no cluster name ─────────────
+# A stub cluster, first on PATH: one script under the names of ssh and of the
+# tools ssh would run remotely. ssh runs the remote command here, as the invented
+# user, and always writes private names to stderr. Every name is invented.
+#   STUB_DROP    ssh exits 255 for a remote command matching this pattern
+#   STUB_NODES   what sinfo lists; empty: sinfo fails
+#   STUB_SBATCH  exit status of sbatch; STUB_REJECT=1: without a job number
+#   STUB_VERDICT the status the job records
+#   STUB_WATCH   file that must show the job number while the job still runs;
+#                if it does not within 5 seconds, the job records ERROR
+stub="$tmp/stub"
+mkdir -p "$stub" "$tmp/lustre" && ln -s "$tmp/lustre" "$tmp/scratch" # so the physical path differs
+cat > "$stub/ssh" <<'STUB'
+#!/usr/bin/env bash
+case "${0##*/}" in
+  ssh)
+    if [ "$1" = -G ]; then
+      printf 'user zoltan-gw\nhostname gate.quartz.example\nport 22\n'
+      exit 0
+    fi
+    while [ "$1" = -o ]; do shift 2; done
+    echo "ssh: zoltan@gate.quartz.example (203.0.113.7): $*" >&2
+    shift
+    # shellcheck disable=SC2254  # intended: STUB_DROP is a pattern
+    case "$*" in ${STUB_DROP:-none}) exit 255 ;; esac
+    cd / && USER=zoltan exec bash -c "$*"
+    ;;
+  hostname)
+    case "${1:-}" in
+      -f) echo login7.quartz.example ;;
+      -s) echo login7 ;;
+      *) echo login7.internal ;;
+    esac
+    ;;
+  id) echo zoltan ;;
+  sinfo) [ -n "${STUB_NODES-qn07 qn070 r-user qn07}" ] && printf '%s\n' ${STUB_NODES-qn07 qn070 r-user qn07} ;;
+  sbatch)
+    echo "Account proj-9 of zoltan: 1200 core-hours left on quartz"
+    echo "sbatch: zoltan@login7 submits to quartz" >&2
+    [ -n "${STUB_REJECT:-}" ] || echo "Submitted batch job 4711 on cluster quartz"
+    if [ -n "${STUB_WATCH:-}" ]; then
+      tries=0
+      until grep -q "batch job 4711" "$STUB_WATCH"; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 25 ]; then
+          STUB_VERDICT=ERROR
+          break
+        fi
+        sleep 0.2
+      done
+    fi
+    for arg in "$@"; do
+      case "$arg" in --output=*) log="${arg#--output=}" ;; esac
+    done
+    dir="${log%/jobs/*}"
+    {
+      echo "from hidden-alias, gate.quartz.example, login7.quartz.example and login7"
+      echo "on qn070, qn07 and r-user as zoltan (zoltan-gw)"
+      echo "full names qn07.quartz.example, r-user.quartz.example and login7.internal"
+      echo "in $dir/src and $(cd "$dir" && pwd -P)/state"
+      printf 'not UTF-8: \377\n'
+    } > "$log"
+    printf '%s\n%s\n' "${STUB_VERDICT:-PASS}" "ran in $dir on qn070" > "${log%/*}/verdict"
+    exit "${STUB_SBATCH:-0}"
+    ;;
+esac
+STUB
+chmod +x "$stub/ssh"
+for tool in hostname id sinfo sbatch; do ln -s ssh "$stub/$tool"; done
+cat > .hpc.env <<ENV
+MITGCM_HPC_HOST=hidden-alias
+MITGCM_HPC_DIR='$tmp/scratch/\$USER/oracle/'
+ENV
+
+# on_stub [VAR=VALUE...] CMD... — run CMD against the stub cluster.
+on_stub() {
+  env -u GIT_SSH -u GIT_SSH_COMMAND PATH="$stub:$PATH" "$@" 2>&1
+}
+
+# leaks TEXT — TEXT holds a private name outside the placeholders.
+leaks() {
+  printf '%s\n' "$1" | LC_ALL=C sed 's/<cluster-[a-z]*>//g' | LC_ALL=C grep -aE \
+    "hidden-alias|quartz|203\.0\.113|login7|zoltan|qn07|r-user|core-hours|proj-9|${tmp##*/}"
+}
+
+# expect_oracle NAME STATUS LINES [VAR=VALUE...] CMD... — CMD must exit with
+# STATUS, print every one of LINES as a whole line, and leak nothing.
+expect_oracle() {
+  name="$1" want_rc="$2" lines="$3"
+  shift 3
+  out=$(on_stub "$@")
+  rc=$?
+  why=""
+  [ "$rc" -eq "$want_rc" ] || why="exit $rc, expected $want_rc"
+  while IFS= read -r line; do
+    printf '%s\n' "$out" | LC_ALL=C grep -axF -- "$line" > /dev/null || why="$why; missing line \"$line\""
+  done <<< "$lines"
+  ! leaks "$out" > /dev/null || why="$why; private names in the output"
+  if [ -z "$why" ]; then
+    echo "PASS  $name (exit $rc)"
+    pass=$((pass + 1))
+  else
+    echo "FAIL  $name — $why:"
+    printf '%s\n' "$out" | sed 's/^/        /'
+    fail=$((fail + 1))
+  fi
+}
+
+hpc="scripts/oracle/hpc.sh"
+job_log="from <cluster-host>, <cluster-host>, <cluster-host> and <cluster-host>
+on <cluster-node>, <cluster-node> and <cluster-node> as <cluster-user> (<cluster-user>)
+full names <cluster-node>, <cluster-node> and <cluster-host>
+in <cluster-dir>/src and <cluster-dir>/state"
+detail="ran in <cluster-dir> on <cluster-node>"
+
+expect_oracle "oracle output: unreachable host, ssh error withheld" 2 \
+  "oracle: cannot reach the cluster host over SSH (exit status 255)" STUB_DROP='*' bash $hpc compare exp1
+expect_oracle "oracle output: node names not available" 2 \
+  "oracle: cannot collect the cluster's names: no \"node\" (exit status 1)" STUB_NODES= bash $hpc compare exp1
+expect_reject "oracle names: an incomplete set is not recorded" "No such file" ls .hpc.names
+expect_oracle "oracle output: compare on first use, log redacted, banner dropped" 0 \
+  "Submitted batch job 4711
+$job_log
+oracle: PASS — $detail" bash $hpc compare exp1
+
+{
+  printf '%s\n' "alias hidden-alias" "dir $tmp/scratch/zoltan/oracle" "dir $(cd "$tmp/lustre" && pwd -P)/zoltan/oracle"
+  printf '%s\n' "host gate.quartz.example" "host login7" "host login7.internal" "host login7.quartz.example"
+  printf '%s\n' "node qn07" "node qn070" "node r-user" "user zoltan" "user zoltan-gw"
+  printf '%s\n' "node qn07.quartz.example" "node qn070.quartz.example" "node r-user.quartz.example"
+} | LC_ALL=C sort > "$tmp/names"
+expect_accept "oracle names: all five kinds recorded" diff "$tmp/names" .hpc.names
+expect_oracle "oracle output: result prints an old log redacted" 0 "$job_log
+oracle: PASS — $detail" bash $hpc result exp1
+expect_accept "oracle names: a second connection adds no line" diff "$tmp/names" .hpc.names
+expect_oracle "oracle output: old log after the nodes were renamed" 0 "$job_log" STUB_NODES=zn1 bash $hpc result exp1
+printf '%s\n' "node zn1" "node zn1.quartz.example" | LC_ALL=C sort - "$tmp/names" > "$tmp/names-union"
+expect_accept "oracle names: old and new nodes are kept" diff "$tmp/names-union" .hpc.names
+expect_accept "oracle names: ignored by git" git check-ignore .hpc.names
+expect_accept "oracle names: temporary file ignored by git" git check-ignore .hpc.names.Ab12Cd
+expect_oracle "oracle output: ref mode, nothing leaks under bash -x" 0 "oracle: PASS — $detail" bash -x $hpc ref exp1
+
+# The reverse of the cases above: a python3 that copies its input in place of the
+# redactor (the only `python3 -c`) must make the same check find names. Only a raw
+# line of the job log counts: a crash that prints a fixture path proves nothing.
+mkdir "$tmp/unredacted"
+printf '#!/bin/sh\n[ "$1" = -c ] && exec cat\nexec "%s" "$@"\n' "$(command -v python3)" > "$tmp/unredacted/python3"
+chmod +x "$tmp/unredacted/python3"
+expect_accept "oracle output: the leak check fires without the redaction" \
+  leaks "$(on_stub PATH="$tmp/unredacted:$stub:$PATH" bash $hpc compare exp1 |
+    LC_ALL=C grep -axF "on qn070, qn07 and r-user as zoltan (zoltan-gw)")"
+
+expect_oracle "oracle output: FAIL keeps exit 1" 1 "Submitted batch job 4711
+oracle: FAIL — $detail" STUB_VERDICT=FAIL STUB_SBATCH=1 bash $hpc compare exp1
+expect_oracle "oracle output: ERROR keeps exit 2" 2 "Submitted batch job 4711
+oracle: ERROR — $detail" STUB_VERDICT=ERROR STUB_SBATCH=2 bash $hpc compare exp1
+expect_oracle "oracle output: connection lost after the job was accepted" 2 \
+  "Submitted batch job 4711
+oracle: the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'" \
+  STUB_SBATCH=255 bash $hpc compare exp1
+# tee shows the stub what has been printed so far.
+expect_oracle "oracle output: job number printed while the job runs" 0 "Submitted batch job 4711
+oracle: PASS — $detail" STUB_WATCH="$tmp/so-far" bash -o pipefail -c "bash $hpc compare exp1 | tee '$tmp/so-far'"
+expect_oracle "oracle output: rejected submission" 2 "oracle: submission failed (exit status 1)" \
+  STUB_REJECT=1 STUB_SBATCH=1 bash $hpc compare exp1
+expect_oracle "oracle output: git push fails" 2 \
+  "oracle: git push to the cluster repository failed (exit status 128)" STUB_DROP='*receive-pack*' bash $hpc compare exp1
+expect_oracle "oracle output: connection lost before the verdict is read" 2 \
+  "oracle: the SSH connection failed while reading the verdict; re-check with 'make compare-result'" \
+  STUB_DROP='*/verdict*' bash $hpc result exp1
+echo '[ -n "" ] && MITGCM_HPC_CPUS=1' >> .hpc.env
+expect_oracle "oracle output: valid .hpc.env whose last command returns non-zero" 0 \
+  "oracle: PASS — $detail" bash $hpc result exp1
+printf '%s\n' "MITGCM_HPC_PARTITION=batch zoltan" "MITGCM_HPC_TIME=60" >> .hpc.env
+expect_oracle "oracle output: broken line inside .hpc.env, not quoted" 2 \
+  "oracle: .hpc.env does not load cleanly" bash $hpc result exp1
+rm -f .hpc.env .hpc.names
+
+# ── 17. Every violation is gone again ──────────────────────────
 expect_accept "all guards (clean tree after the violations were removed)" make -s check
 
 echo

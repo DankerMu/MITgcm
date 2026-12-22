@@ -123,3 +123,5 @@ core
 
 # Verification-cluster connection settings (host, user, paths); see .hpc.env.example.
 /.hpc.env
+# Real cluster names collected by scripts/oracle/hpc.sh, and its temporary files.
+/.hpc.names*
