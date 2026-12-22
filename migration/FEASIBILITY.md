@@ -131,7 +131,7 @@ What the probe does not show: its C++ driver still called the Fortran `THE_MODEL
 3. **Output units belong to libgfortran**: kernels format into buffers at 4414 sites and write to units directly at 606 (§D). C++ messaging must write through the same Fortran unit or lines reorder.
 4. **Conditional sequencing**: which calls exist depends on per-experiment CPP macros. The C++ is compiled per experiment against the extracted macros; a prebuilt, experiment-independent library is not possible.
 5. **Calling conventions**: hidden character lengths (4449 call sites of `PRINT_MESSAGE` and `PRINT_ERROR` alone), `LOGICAL` results, everything by reference, and call sites that pass differently typed arguments to one routine (`-fallow-argument-mismatch`).
-6. **Type templates**: 30 templates expand to four kinds (§A); the width of `_RS` depends on a CPP macro.
+6. **Type templates**: 30 templates generate 104 sources, 22 for four kinds and 8 for two (§A); the width of `_RS` depends on a CPP macro.
 7. **MPI**: Fortran communicator handles in `COMMON`, shared with 42 `pkg` files (§E).
 8. **Floating point**: reference and candidate use the optfile's optimized flags (owner decision). Global sums in C++ must keep the Fortran order of operations, and C++ must be compiled without contraction that the Fortran build lacks.
 9. **Shadowing cost**: each ported source needs a same-named shadow in a `-mods` directory until cutover deletes the original, including names generated from templates.

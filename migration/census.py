@@ -99,10 +99,28 @@ def ad_list(rel):
     return names
 
 
+TEMPLATE_RULE = re.compile(r"^([A-Za-z0-9_]+\.F):\s*([A-Za-z0-9_]+\.template)\s*$", re.M)
+_targets = {}
+
+
 def expand(name):
-    """exch_xy_rx.template -> the four .F names genmake2 generates from it."""
+    """exch_xy_rx.template -> the .F names eesupp/src/Makefile generates from it.
+
+    genmake2 runs that Makefile; it does not build every kind from every template
+    (the hand-written adjoints exist for RL and RS only, gather/scatter for R4 and R8 only).
+    """
+    if not _targets:
+        for target, source in TEMPLATE_RULE.findall(text("eesupp/src/Makefile")):
+            _targets.setdefault(source, []).append(target)
+    if name not in _targets:
+        fail(f"eesupp/src/Makefile has no rule for {name}")
+    return _targets[name]
+
+
+def kinds_of(name):
+    """The type kinds (RL, RS, R4, R8) a template is generated for."""
     stem = name[: -len(".template")]
-    return [stem.replace("rx", k.lower()) + ".F" for k in KINDS] if "rx" in stem else [stem + ".F"]
+    return [k for k in KINDS if stem.replace("rx", k.lower()) + ".F" in expand(name)]
 
 
 if not (ROOT / "eesupp/src/main.F").exists() or not (ROOT / "model/src/the_main_loop.F").exists():
@@ -120,6 +138,9 @@ print("== A. eesupp inventory")
 ext = collections.Counter(pathlib.Path(p).suffix for p in ee_src)
 generated = [n for p in ee_src if p.endswith(".template") for n in expand(pathlib.Path(p).name)]
 print(f"eesupp/src: files={len(ee_src)} lines={lines(ee_src)} by_ext={dict(sorted(ext.items()))}")
+per_template = collections.Counter(len(expand(pathlib.Path(p).name)) for p in ee_src if p.endswith(".template"))
+print(f"eesupp/src: templates={ext['.template']} generating {len(generated)} sources; "
+      f"templates by number of kinds generated: {dict(sorted(per_template.items()))}")
 print(f"eesupp/src: Fortran sources after template expansion={ext['.F'] + len(generated)}")
 print(f"eesupp/inc: files={len(ee_inc)} lines={lines(ee_inc)}")
 by_family = collections.defaultdict(list)
@@ -136,7 +157,8 @@ for p in ee_src:
         continue
     for kind, name in ROUTINE.findall(code(p)):
         name = name.upper()
-        variants = [name.replace("RX", k) for k in KINDS] if p.endswith(".template") and "RX" in name else [name]
+        is_typed = p.endswith(".template") and "RX" in name
+        variants = [name.replace("RX", k) for k in kinds_of(pathlib.Path(p).name)] if is_typed else [name]
         for v in variants:
             (subs if kind.upper() == "SUBROUTINE" else funcs)[v] = p
 call_sites, callers = collections.Counter(), collections.defaultdict(set)
