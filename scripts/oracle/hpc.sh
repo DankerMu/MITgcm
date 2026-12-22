@@ -12,7 +12,21 @@
 # sent from this working tree. Connection settings live in the untracked
 # .hpc.env (see .hpc.env.example). bash 3.2 compatible.
 #
+# The fork is public, so nothing printed here may name the cluster. Every line is
+# either fixed text of this script or has been through redact(); the messages of
+# ssh, git push and sbatch are dropped, and the step and exit status printed.
+#
+# The names live in the untracked .hpc.names: one "<kind> <value>" per line, the
+# value running to the end of the line, sorted (LC_ALL=C), no duplicates. It is
+# the union of every connection so far, since old job logs hold old names. Kinds:
+#   alias  MITGCM_HPC_HOST as written in .hpc.env
+#   host   login node: HostName from `ssh -G`, `hostname`, `hostname -f`
+#   user   login user: `id -un`, User from `ssh -G`
+#   dir    work directory: as expanded by the cluster's shell, and `pwd -P`
+#   node   every node `sinfo` lists
+#
 # exit 0  PASS    exit 1  FAIL    exit 2  the job could not be run or read
+set +x # under `bash -x` the trace would print every name
 set -u
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
@@ -34,8 +48,11 @@ case "$mode" in
 esac
 
 if [ -f "$ROOT/.hpc.env" ]; then
+  # Tried in a subshell first: bash quotes the offending line of a broken file.
   # shellcheck disable=SC1091
-  . "$ROOT/.hpc.env"
+  (. "$ROOT/.hpc.env") > /dev/null 2>&1 || die ".hpc.env does not load cleanly (exit status $?)"
+  # shellcheck disable=SC1091
+  . "$ROOT/.hpc.env" > /dev/null 2>&1
 fi
 host="${MITGCM_HPC_HOST:-}"
 dir_template="${MITGCM_HPC_DIR:-}"
@@ -67,21 +84,77 @@ git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null ||
 git -C "$ROOT" cat-file -e "$sha:verification/$exp/code" 2>/dev/null ||
   die "experiment \"$exp\" has no verification/$exp/code at $sha"
 
+# ssh's own messages can hold the resolved address, so no call may show them.
 ssh_do() {
-  ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$host" "$@"
+  ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 "$host" "$@" 2> /dev/null
 }
 
-# $USER and friends in MITGCM_HPC_DIR are expanded by the cluster's shell.
-remote_dir=$(ssh_do "echo $dir_template") || die "cannot reach \"$host\" over SSH"
+# remember_names LINES — merge the "<kind> <value>" lines among LINES into $names
+# and .hpc.names. The rename keeps a concurrent reader from seeing half a file.
+names=""
+remember_names() {
+  if [ -e "$ROOT/.hpc.names" ]; then
+    names=$(printf '%s\n' "$names" | cat - "$ROOT/.hpc.names" 2> /dev/null) || die "cannot read .hpc.names"
+  fi
+  names=$(printf '%s\n%s\n' "$names" "$1" | LC_ALL=C grep -E '^(alias|host|user|dir|node) .' | LC_ALL=C sort -u)
+  names_tmp=$(mktemp "$ROOT/.hpc.names.XXXXXX" 2> /dev/null) || die "cannot create a temporary file for .hpc.names"
+  { printf '%s\n' "$names" > "$names_tmp" && mv -f "$names_tmp" "$ROOT/.hpc.names"; } 2> /dev/null || {
+    rm -f "$names_tmp"
+    die "cannot write .hpc.names"
+  }
+}
+
+# redact — copy stdin to stdout with every name replaced: one pass, the longest
+# name first. The names come from memory, not from .hpc.names, which another
+# process may have replaced since.
+redactor='
+import os, re, sys
+label = {b"alias": b"<cluster-host>", b"host": b"<cluster-host>", b"user": b"<cluster-user>",
+         b"dir": b"<cluster-dir>", b"node": b"<cluster-node>"}
+table = {}
+for line in os.fdopen(3, "rb"):
+    kind, _, value = line.rstrip(b"\n").partition(b" ")
+    table.setdefault(value, label[kind])
+pattern = b"|".join(re.escape(value) for value in sorted(table, key=len, reverse=True))
+sys.stdout.buffer.write(re.sub(pattern, lambda found: table[found.group()], sys.stdin.buffer.read()))
+'
+redact() {
+  python3 -c "$redactor" 3<<< "$names" 2> /dev/null
+}
+
+# ── Connect and collect the names ──────────────────────────────
+local_names="alias $host
+$(ssh -G "$host" 2> /dev/null | sed -n 's/^hostname /host /p; /^user /p')"
+# $USER and friends in MITGCM_HPC_DIR are expanded by the cluster's shell. A
+# trailing slash is dropped: the logs hold the path without it.
+remote_names=$(ssh_do "dir=\$(echo $dir_template | sed 's:\\(.\\)/*\$:\\1:'); echo \"dir \$dir\"
+  phys=\$(cd \"\$dir\" && pwd -P) && echo \"dir \$phys\"
+  echo \"host \$(hostname)\"; echo \"host \$(hostname -f)\"; echo \"user \$(id -un)\"
+  nodes=\$(sinfo -h -N -o %N) && printf '%s\\n' \"\$nodes\" | sed 's/^/node /'")
+rc=$?
+[ "$rc" -ne 255 ] || die "cannot reach the cluster host over SSH (exit status 255)"
+# has_name LINES KIND — LINES hold a non-empty value of KIND.
+has_name() {
+  printf '%s\n' "$1" | grep "^$2 ." > /dev/null
+}
+has_name "$local_names" host || die "cannot collect the cluster's names: ssh -G gave no host name"
+for kind in dir host user node; do
+  has_name "$remote_names" "$kind" || die "cannot collect the cluster's names: no \"$kind\" (exit status $rc)"
+done
+remote_dir=$(printf '%s\n' "$remote_names" | sed -n 's/^dir //p' | sed -n 1p)
 case "$remote_dir" in
   /*) ;;
-  *) die "MITGCM_HPC_DIR must resolve to an absolute path on the cluster, got \"$remote_dir\"" ;;
+  *) die "MITGCM_HPC_DIR must resolve to an absolute path on the cluster" ;;
 esac
+remember_names "$local_names
+$remote_names"
 jobdir="$remote_dir/jobs/$exp/$sha"
 
 finish() {
-  status=$(ssh_do "sed -n 1p '$jobdir/verdict' 2>/dev/null")
-  detail=$(ssh_do "sed -n 2p '$jobdir/verdict' 2>/dev/null")
+  verdict=$(ssh_do "sed -n 1,2p '$jobdir/verdict' 2>/dev/null")
+  [ "$?" -ne 255 ] || die "the SSH connection failed while reading the verdict; re-check with 'make compare-result'"
+  status=$(printf '%s\n' "$verdict" | sed -n 1p)
+  detail=$(printf '%s\n' "$verdict" | sed -n 2p | redact) || die "cannot redact the verdict"
   case "$status" in
     PASS) echo "oracle: PASS — $detail"; exit 0 ;;
     FAIL) echo "oracle: FAIL — $detail" >&2; exit 1 ;;
@@ -90,8 +163,17 @@ finish() {
   esac
 }
 
+# print_log READER — the job log through READER, redacted. A missing log is not
+# an error: the verdict decides.
+print_log() {
+  ssh_do "$1 '$jobdir/slurm.log' 2>/dev/null" | redact
+  statuses=("${PIPESTATUS[@]}")
+  [ "${statuses[1]}" -eq 0 ] || die "cannot redact the job log"
+  [ "${statuses[0]}" -ne 255 ] || echo "oracle: the SSH connection failed while reading the job log" >&2
+}
+
 if [ "$mode" = result ]; then
-  ssh_do "tail -n 25 '$jobdir/slurm.log' 2>/dev/null"
+  print_log "tail -n 25"
   finish
 fi
 
@@ -100,17 +182,19 @@ if [ "$mode" = compare ] && [ -n "$(git -C "$ROOT" status --porcelain --untracke
 fi
 
 # ── Send the commits ───────────────────────────────────────────
-fresh=$(ssh_do "mkdir -p '$remote_dir/jobs' && if [ -d '$remote_dir/repo.git' ]; then echo no; else git init --quiet --bare '$remote_dir/repo.git' && echo yes; fi") ||
-  die "cannot create \"$remote_dir\" on the cluster"
-if [ "$fresh" = yes ]; then
+# The physical path is collected again: on first use the directory is new.
+created=$(ssh_do "mkdir -p '$remote_dir/jobs' && { [ -d '$remote_dir/repo.git' ] || { git init --quiet --bare '$remote_dir/repo.git' && echo fresh; }; } && cd '$remote_dir' && phys=\$(pwd -P) && echo \"dir \$phys\"") ||
+  die "cannot create the work directory on the cluster (exit status $?)"
+remember_names "$created"
+if printf '%s\n' "$created" | grep -x fresh > /dev/null; then
   # Seeding from the public origin is far faster than pushing the whole history
   # from this machine. Best effort: the push below sends whatever is missing.
   origin=$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)
   case "$origin" in
     https://*)
       echo "oracle: seeding the cluster repository from origin (first use only)"
-      ssh_do "git --git-dir='$remote_dir/repo.git' fetch --quiet '$origin' '+refs/heads/*:refs/seed/*'" ||
-        echo "oracle: seeding failed; pushing the full history instead"
+      ssh_do "git --git-dir='$remote_dir/repo.git' fetch --quiet '$origin' '+refs/heads/*:refs/seed/*'" > /dev/null ||
+        echo "oracle: seeding failed (exit status $?); pushing the full history instead"
       ;;
   esac
 fi
@@ -120,22 +204,27 @@ if [ "$sha" != "$pin" ]; then
   refspecs="$refspecs $sha:refs/oracle/$sha"
 fi
 # shellcheck disable=SC2086  # intended: one argument per refspec
-git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs ||
-  die "git push to the cluster repository failed"
+git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs > /dev/null 2>&1 ||
+  die "git push to the cluster repository failed (exit status $?)"
 
 # ── Send the harness and submit ────────────────────────────────
-ssh_do "mkdir -p '$jobdir'" || die "cannot create the job directory on the cluster"
-ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" || die "cannot upload job.sh"
-ssh_do "cat > '$jobdir/compare-runs.py'" < "$ROOT/scripts/oracle/compare-runs.py" ||
-  die "cannot upload compare-runs.py"
+ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
+ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
+  die "cannot upload job.sh (exit status $?)"
+ssh_do "cat > '$jobdir/compare-runs.py'" < "$ROOT/scripts/oracle/compare-runs.py" > /dev/null ||
+  die "cannot upload compare-runs.py (exit status $?)"
 
 echo "oracle: submitting $mode for $exp at ${sha:0:9} (pin ${pin:0:9}) and waiting for the job"
 # Submitted from the work directory: the site only accepts jobs whose working
-# directory is on the scratch file system. sbatch --wait returns the job's exit.
-ssh_do "cd '$remote_dir' && rm -f '$jobdir/verdict' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags'"
+# directory is on the scratch file system. sbatch --wait returns the job's exit,
+# so only a missing job-number line means the submission itself was rejected.
+submitted=$(ssh_do "cd '$remote_dir' && rm -f '$jobdir/verdict' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags'")
 rc=$?
 if [ "$rc" -eq 255 ]; then
   die "the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'"
 fi
-ssh_do "cat '$jobdir/slurm.log' 2>/dev/null"
+job_line=$(printf '%s\n' "$submitted" | grep -oE '^Submitted batch job [0-9]+' | sed -n 1p)
+[ -n "$job_line" ] || die "submission failed (exit status $rc)"
+echo "$job_line"
+print_log cat
 finish
