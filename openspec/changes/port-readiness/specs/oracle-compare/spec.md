@@ -10,6 +10,14 @@
 
 判定器 MUST 以一个对拍项（实验、输入集、运行方式、候选）为单位给出结论。结论行 MUST 写明这四个要素、锁定版本、构建方式和参与比对的文件数。退出码 MUST 为 0（`PASS`）、1（`FAIL`）或 2（`ERROR`）。
 
+结论的归属 MUST 只按一条规则：问题出在候选侧（候选的构建或运行失败、输出不同）时结论为 `FAIL`；问题出在参考侧，或判定器没能把这次对拍做完（运行方式不适用、输入集不存在、依赖校验失败、超时、参考输出里没有可比内容）时结论为 `ERROR`。
+
+`make compare`、`make compare-result`、`make oracle-ref` 三个目标 MUST 接受同一组可选参数 `EXP=`、`INPUT=`、`RUNMODE=`，前两个另接受 `REV=` 指明候选。`EXP` 缺省时 MUST 取冒烟实验，`INPUT` 缺省时 MUST 取主输入集，`RUNMODE` 缺省时 MUST 取单进程（耦合实验 `cpl_aim+ocn` 只有 `coupled` 一种运行方式，缺省取它），`REV` 缺省时 MUST 取当前提交；三个目标的缺省值 MUST 相同。结论 MUST 按对拍项的四个要素存放。`make compare-result` MUST NOT 提交作业，MUST 只返回所指明的那个对拍项的结论。
+
+结论 MUST 只由 `make compare` 和 `make sweep` 写入。`make oracle-ref` 没有候选，它准备的参考由实验、输入集、运行方式三项指明；它 MUST 只写参考输出缓存和它自己的准备记录，MUST NOT 写入、覆盖或删除任何对拍项的结论，候选为锁定版本的对拍项也不例外。准备记录 MUST 与结论分开存放，`make compare-result` 与 `make sweep-result` MUST NOT 读取它。`make oracle-ref` 报告的是参考是否就绪：退出码 MUST 为 0（已就绪）或 2（没能准备好，并说明原因），输出 MUST 写明实验、输入集、运行方式和锁定版本，MUST NOT 以 `PASS`、`FAIL` 或 `ERROR` 报告。它 MUST NOT 把以前某次运行留下的准备记录当作这一次的结果：这一次的作业没有写下准备记录时退出码 MUST 为 2。本规格其它要求里结论为 `ERROR` 的情形（参考的构建或运行失败、包被关闭、运行方式不适用、输入集不存在、依赖校验失败），在 `make oracle-ref` 下 MUST 以退出码 2 和同样的原因报告。
+
+等待作业时与集群的连接断开，判定器的提示 MUST 按目标区分：`make compare` 指向参数相同的 `make compare-result`，`make oracle-ref` 指向重新运行参数相同的 `make oracle-ref`。
+
 #### Scenario: 不带参数的对拍
 - **WHEN** 运行 `make compare`，不指定 `EXP`、`INPUT`、`RUNMODE`
 - **THEN** 判定的是冒烟实验的主输入集、单进程运行方式，结论行写明这三项
@@ -30,13 +38,91 @@
 - **WHEN** 参考构建失败，或参考运行没有正常结束
 - **THEN** 结论为 `ERROR`，退出码为 2，不对候选做任何判定
 
+#### Scenario: 重读指定输入集与运行方式的结论
+- **WHEN** 某个候选已经做过 `make compare EXP=<实验> INPUT=<名字> RUNMODE=mpi`，之后运行参数相同的 `make compare-result`
+- **THEN** 不提交任何作业，打印的结论行与当时相同，写明实验、输入集、运行方式和候选，退出码也相同
+
+#### Scenario: 该对拍项没有结论
+- **WHEN** 对一个没有做过对拍的（实验、输入集、运行方式、候选）运行 `make compare-result`，而同一候选的其它对拍项已有结论
+- **THEN** 退出码为 2，说明这个对拍项没有结论，不返回其它对拍项的结论
+
+#### Scenario: 为指定的实验、输入集与运行方式准备参考输出
+- **WHEN** 运行 `make oracle-ref EXP=<实验> INPUT=<名字> RUNMODE=mth`
+- **THEN** 只构建并运行这三项指明的参考，结果写入参考输出缓存；成功时退出码为 0，输出写明实验、输入集、运行方式和锁定版本并说明参考已就绪，其中没有 `PASS`
+
+#### Scenario: 参考没能准备好
+- **WHEN** `make oracle-ref` 的参考构建失败，或参考运行没有正常结束
+- **THEN** 退出码为 2，输出说明原因；不写任何结论，也不以 `ERROR` 报告
+
+#### Scenario: 这一次的作业没有写下准备记录
+- **WHEN** 上一次 `make oracle-ref` 留下的准备记录是已就绪，这一次参数相同的作业没有写下准备记录就结束了
+- **THEN** 这一次的退出码为 2，不沿用上一次的已就绪
+
+#### Scenario: 准备参考不改动锁定版本的结论
+- **WHEN** `make compare REV=<锁定版本>` 对某个实验、输入集、运行方式的结论是 `FAIL`，之后对同样的实验、输入集、运行方式运行 `make oracle-ref` 并成功
+- **THEN** 参数相同的 `make compare-result REV=<锁定版本>` 仍给出当时那条 `FAIL` 结论行，退出码为 1
+
+#### Scenario: 只准备过参考的对拍项没有结论
+- **WHEN** 某个实验、输入集、运行方式从未做过对拍，只运行过成功的 `make oracle-ref`
+- **THEN** 参数相同的 `make compare-result REV=<锁定版本>` 退出码为 2，说明这个对拍项没有结论
+
+#### Scenario: 重新确认参考是否就绪
+- **WHEN** 一次 `make oracle-ref` 等待作业时连接断开，作业结束后以同样的参数再运行 `make oracle-ref`，指纹没有变化
+- **THEN** 断开时的提示指向重新运行 `make oracle-ref`，没有提 `make compare-result`；再运行的这一次不重新构建参考，报告参考已就绪，退出码为 0
+
+### Requirement: 运行是否正常结束按运行方式判定
+
+判定器 MUST 把启动命令的标准输出重定向到 `output.txt`、标准错误重定向到 `stderr.txt`，四种运行方式相同。一次运行是否正常结束 MUST 按运行方式判定，正常结束消息是 `PROGRAM MAIN: Execution ended Normally`：
+
+- 单进程、多线程：`output.txt` 里有正常结束消息。
+- MPI：`mpirun` 的退出状态为 0，且进程数为 N 时 `STDOUT.0000` 到 `STDOUT.<N-1>` 每个文件都存在并有正常结束消息。
+- 耦合：`mpirun` 的退出状态为 0，且海洋、大气两个组件各自满足 MPI 的判据。耦合器没有正常结束消息，判定器 MUST NOT 要求它有；这两条同时成立即视为耦合器正常结束。
+
+#### Scenario: 单进程正常结束
+- **WHEN** 单进程或多线程运行的 `output.txt` 里有正常结束消息
+- **THEN** 这次运行算正常结束
+
+#### Scenario: MPI 下某一进程异常结束
+- **WHEN** MPI 运行有 4 个进程，`STDOUT.0000` 有正常结束消息，而 `STDOUT.0002` 没有或不存在
+- **THEN** 这次运行不算正常结束；发生在候选侧结论为 `FAIL`，发生在参考侧结论为 `ERROR`
+
+#### Scenario: MPI 启动命令返回非零
+- **WHEN** `mpirun` 的退出状态不为 0
+- **THEN** 这次运行不算正常结束，即使每个 `STDOUT.NNNN` 都有正常结束消息
+
+#### Scenario: 耦合运行中一个组件异常结束
+- **WHEN** 耦合运行里海洋的 `STDOUT.0000` 有正常结束消息，大气的没有
+- **THEN** 这次运行不算正常结束
+
+#### Scenario: 耦合器的结束判据
+- **WHEN** 耦合运行里海洋和大气都正常结束，`mpirun` 的退出状态为 0
+- **THEN** 这次运行算正常结束，不要求耦合器的输出里有正常结束消息
+
 ### Requirement: 运行方式沿用 testreport 的构建与启动规则
 
 判定器 MUST 支持单进程、MPI、多线程三种运行方式，构建选项、构建期文件和启动命令 MUST 与 `verification/testreport` 对同一实验的做法一致。对不适用的组合，结论 MUST 为 `ERROR`，MUST NOT 跳过后报告 `PASS`。
 
+MPI 运行方式下，`code/` 下每个 `<名字>_mpi` MUST 在构建时取代 `<名字>`；该对拍项第一输入目录（主输入集为 `input`，备用输入集为它自己的目录）里每个 `<名字>.mpi` MUST 在运行目录里充当 `<名字>`，优先于两个输入集里的同名文件。只有第一输入目录里的 `.mpi` 文件参与。这两条替换 MUST NOT 在其它运行方式下发生。纯 Fortran 构建与构建配方 MUST 通过同一组 genmake2 选项得到编译期的替换。
+
 #### Scenario: MPI 运行方式
 - **WHEN** 指定 `RUNMODE=mpi`，且实验有 `code/SIZE.h_mpi`
 - **THEN** 以 genmake2 的 `-mpi` 选项构建，`SIZE.h_mpi` 充当 `SIZE.h`，以该文件中 `nPx*nPy` 个进程启动，每个进程的标准输出和标准错误文件都参与比对
+
+#### Scenario: MPI 专用的编译期文件
+- **WHEN** 指定 `RUNMODE=mpi`，且实验的 `code/` 下除 `SIZE.h_mpi` 外还有 `CPP_EEOPTIONS.h_mpi`
+- **THEN** 构建使用 `CPP_EEOPTIONS.h_mpi` 的内容作为 `CPP_EEOPTIONS.h`，而不是 `code/CPP_EEOPTIONS.h`
+
+#### Scenario: MPI 专用的输入文件
+- **WHEN** 指定 `RUNMODE=mpi`，且该对拍项的第一输入目录里有 `data.exch2.mpi`
+- **THEN** 运行目录里的 `data.exch2` 是这个文件，而不是任何输入集里的 `data.exch2`
+
+#### Scenario: 备用输入集自己没有 `.mpi` 文件
+- **WHEN** 对一个备用输入集指定 `RUNMODE=mpi`，而 `data.exch2.mpi` 只在主输入集里有
+- **THEN** 主输入集的 `data.exch2.mpi` 不充当 `data.exch2`；运行目录里的 `data.exch2` 按备用输入集的普通规则取得
+
+#### Scenario: 非 MPI 运行方式不做替换
+- **WHEN** 指定 `RUNMODE=single` 或 `RUNMODE=mth`，实验有 `CPP_EEOPTIONS.h_mpi` 或 `data.exch2.mpi`
+- **THEN** 构建使用 `code/CPP_EEOPTIONS.h`，运行使用输入集里的 `data.exch2`
 
 #### Scenario: 多线程运行方式
 - **WHEN** 指定 `RUNMODE=mth`，且输入集或主输入集有 `eedata.mth`
@@ -84,7 +170,9 @@
 
 ### Requirement: 参考构建与缓存
 
-参考 MUST 始终是锁定版本的纯 Fortran 构建。缓存的参考输出 MUST 只在指纹完全一致时复用；指纹 MUST 包含编译器版本、机器架构、CPU 型号、optfile 的校验和、genmake2 选项、运行方式、MPI 版本和 NetCDF Fortran 软件包版本。候选 MUST 每次都重新检出、构建和运行。
+参考 MUST 始终是锁定版本的纯 Fortran 构建。缓存的参考输出 MUST 只在指纹完全一致时复用；指纹 MUST 包含编译器版本、机器架构、CPU 型号、optfile 的校验和、genmake2 选项、运行方式、MPI 版本和 NetCDF Fortran 软件包版本。
+
+每个作业 MUST 重新检出并构建候选，MUST NOT 复用以前作业的候选构建或候选输出。一个作业里有多个对拍项时，实验与运行方式相同的对拍项 MAY 共用一次构建（参考与候选各一次）；每个对拍项 MUST 各自重新运行。
 
 #### Scenario: 指纹一致
 - **WHEN** 某对拍项已有缓存的参考输出，且当前指纹与缓存记录的一致
@@ -96,7 +184,11 @@
 
 #### Scenario: 候选不使用缓存
 - **WHEN** 对同一个候选提交再次对拍
-- **THEN** 候选被重新检出、构建和运行
+- **THEN** 新的作业重新检出、构建和运行候选
+
+#### Scenario: 同一作业内的多个输入集
+- **WHEN** 一个作业依次处理同一实验、同一运行方式的主输入集和两个备用输入集
+- **THEN** 候选在这个作业里只构建一次，三个输入集各运行一次并各有自己的结论
 
 ### Requirement: 并发对拍互不干扰
 
@@ -112,7 +204,9 @@
 
 ### Requirement: 构建完整性
 
-genmake2 关闭了实验启用的包时，判定器 MUST 把该构建判为失败，并说明是哪个包。
+genmake2 关闭了实验启用的包时，判定器 MUST 把该构建判为失败，并说明是哪个包。发生在参考侧时结论 MUST 为 `ERROR`，发生在候选侧时结论 MUST 为 `FAIL`；任何一侧的包被关闭，结论 MUST NOT 为 `PASS`。
+
+这条检查 MUST 对纯 Fortran 构建和经构建配方的混合构建同样生效。它的输入 MUST 是 genmake2 的标准输出，两种构建方式都取自构建目录下的 `genmake.out`：纯 Fortran 构建由判定器在调用 genmake2 时写出，混合构建由构建配方写出（见 `hybrid-build` 规格）。这个文件不存在时，该构建 MUST 同样判为失败。判定器 MUST NOT 把 genmake2 的标准输出存成 `genmake.log`：genmake2 启动时删掉并重写这个名字，警告只打印到标准输出，重定向进去的内容留不下来。
 
 #### Scenario: 参考侧的包被关闭
 - **WHEN** 参考构建的 genmake2 输出报告某个包被关闭
@@ -121,6 +215,14 @@ genmake2 关闭了实验启用的包时，判定器 MUST 把该构建判为失�
 #### Scenario: 候选侧的包被关闭
 - **WHEN** 候选构建的 genmake2 输出报告某个包被关闭
 - **THEN** 结论为 `FAIL`，退出码为 1，说明被关闭的包
+
+#### Scenario: 混合候选的包被关闭
+- **WHEN** 候选经构建配方构建，配方以 0 退出，它留在构建目录里的 `genmake.out` 报告某个包被关闭
+- **THEN** 结论为 `FAIL`，退出码为 1，说明被关闭的包，不进入比对
+
+#### Scenario: 关包警告只在标准输出里
+- **WHEN** genmake2 把关包警告打印到标准输出，并照常删掉、重写它自己的 `genmake.log`，其中没有这段警告
+- **THEN** 判定器仍然发现这次关包，结论按所在的一侧为 `ERROR` 或 `FAIL`，并说明被关闭的包
 
 ### Requirement: NetCDF Fortran 依赖
 
@@ -142,6 +244,8 @@ genmake2 关闭了实验启用的包时，判定器 MUST 把该构建判为失�
 
 比对器 MUST 递归遍历两份输出，按相对路径配对普通文件，跳过符号链接。两侧的文件集合不同 MUST 判为不同。除本规格其它要求列出的例外，每个文件 MUST 逐字节比对。遇到非普通文件 MUST 以退出码 2 停下。
 
+名为 `.gitignore` 或 `prepare_run.log` 的文件 MUST NOT 参与比对，也 MUST NOT 计入文件集合：前者是随检出带来的受版本控制文件，后者是判定器重定向的 `prepare_run` 输出。不比对的文件 MUST 只有这两个，名单 MUST 写死在比对器里。
+
 #### Scenario: 状态文件一个字节不同
 - **WHEN** 某个状态文件在两侧只有一个字节不同
 - **THEN** 判为不同，报告该文件
@@ -159,8 +263,16 @@ genmake2 关闭了实验启用的包时，判定器 MUST 把该构建判为失�
 - **THEN** 该文件逐字节比对
 
 #### Scenario: 判定器自己写的日志
-- **WHEN** 运行目录里有判定器自己写的日志文件
-- **THEN** 这些文件不参与比对，也不计入文件集合
+- **WHEN** 两侧的 `prepare_run.log` 内容不同，或只有一侧有
+- **THEN** 它不参与比对，也不计入文件集合，结论不受影响
+
+#### Scenario: 随检出带来的 `.gitignore`
+- **WHEN** 运行目录里有受版本控制的 `.gitignore`
+- **THEN** 它不参与比对，也不计入文件集合
+
+#### Scenario: 名单之外的日志文件
+- **WHEN** 运行目录里出现名单之外的文件，例如某个 `.log` 文件，且两侧内容不同
+- **THEN** 该文件逐字节比对，判为不同
 
 #### Scenario: 非普通文件
 - **WHEN** 输出里有管道、设备等非普通文件
@@ -224,27 +336,49 @@ genmake2 关闭了实验启用的包时，判定器 MUST 把该构建判为失�
 
 ### Requirement: 没有可比内容即错
 
-参考的标准输出里没有 `%MON` 行时，比对器 MUST 以退出码 2 停下。参考输出里没有任何逐字节比对的文件时，比对器 MUST 以退出码 2 停下。
+参考输出里没有监视统计量时，比对器 MUST 以退出码 2 停下。监视统计量看哪个文件 MUST 按判定器传入的运行方式确定：单进程和多线程是 `output.txt`；MPI 是 0 号进程的 `STDOUT.0000`；耦合是海洋和大气各自组件目录里的 `STDOUT.0000`，两者都 MUST 有 `%MON` 行，耦合器不作要求。
+
+参考输出里（含子目录）没有任何状态文件时，比对器 MUST 以退出码 2 停下。状态文件指 `.data`、`.meta` 和 `.nc` 文件；其它逐字节比对的文件 MUST NOT 计入。
 
 #### Scenario: 标准输出里没有监视统计量
-- **WHEN** 参考的标准输出里没有任何 `%MON` 行
+- **WHEN** 单进程运行的参考 `output.txt` 里没有任何 `%MON` 行
 - **THEN** 比对器以退出码 2 停下，说明没有可比的监视统计量
+
+#### Scenario: MPI 下监视统计量看 0 号进程
+- **WHEN** MPI 运行的参考输出里 `STDOUT.0000` 有 `%MON` 行，其它进程的 `STDOUT.NNNN` 没有
+- **THEN** 这一项检查通过；其它进程的文件照常全文比对
+
+#### Scenario: MPI 下 0 号进程没有监视统计量
+- **WHEN** MPI 运行的参考输出里 `STDOUT.0000` 没有任何 `%MON` 行
+- **THEN** 比对器以退出码 2 停下，即使 `output.txt` 存在
+
+#### Scenario: 耦合运行中一个组件没有监视统计量
+- **WHEN** 耦合运行的参考输出里海洋的 `STDOUT.0000` 有 `%MON` 行，大气的没有
+- **THEN** 比对器以退出码 2 停下，说明是哪个组件
 
 #### Scenario: 监视统计量只写入 NetCDF 的配置
 - **WHEN** 某个输入集把监视统计量只写进 NetCDF 文件，标准输出里没有 `%MON` 行
 - **THEN** 比对器同样以退出码 2 停下，不因为存在 NetCDF 文件而放行
 
 #### Scenario: 没有任何状态文件
-- **WHEN** 参考输出里没有任何逐字节比对的文件
+- **WHEN** 参考输出里没有任何 `.data`、`.meta` 或 `.nc` 文件
 - **THEN** 比对器以退出码 2 停下
+
+#### Scenario: 只有 `.gitignore` 和日志
+- **WHEN** 参考输出里除了标准输出和标准错误文件，只有 `.gitignore`、`prepare_run.log` 和一个诊断文本文件
+- **THEN** 比对器以退出码 2 停下，这些文件不算状态文件
 
 ### Requirement: 判定器的输出不含私有名称
 
-判定器打印到本机的内容 MUST NOT 含集群的主机名、用户名、节点名、工作目录路径或站点的作业提交横幅；它们 MUST 被替换为占位符或整行去掉。
+判定器打印到本机的内容 MUST NOT 含集群的主机名、用户名、节点名、工作目录路径或站点的作业提交横幅；它们 MUST 被替换为占位符或整行去掉。被替换的 MUST 是判定器连接集群时取得的真实名称（登录用户名、登录节点主机名、展开后的工作目录、运行过作业的计算节点名），MUST NOT 只是 `.hpc.env` 里写的字面值。判定器 MUST 把这些真实名称连同 `.hpc.env` 里写的主机名写进不入库的本机文件 `.hpc.names`，供私有名称守卫使用。
 
 #### Scenario: 对拍的输出
 - **WHEN** `make compare` 打印集群作业的日志
 - **THEN** 其中的主机名、用户名、节点名和工作目录路径都已替换为占位符
+
+#### Scenario: `.hpc.env` 里是别名和未展开的路径
+- **WHEN** `.hpc.env` 的主机是 SSH 别名，工作目录写作带 `$USER` 的路径，而集群日志里出现真实的主机名、用户名和展开后的路径
+- **THEN** 这些真实名称都被替换为占位符，并被记入 `.hpc.names`
 
 #### Scenario: 站点的提交横幅
 - **WHEN** 作业提交命令打印含账户名和配额的横幅

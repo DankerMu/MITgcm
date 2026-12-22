@@ -32,7 +32,11 @@
 
 ### Requirement: 覆盖率门槛
 
-`cxx/src` 下每个 C++ 源文件的行覆盖率 MUST 不低于 80%，低于时检查 MUST 失败并指出文件和数值。没有被任何测试编译到的源文件 MUST 按 0% 计。
+`cxx/src` 下每个 C++ 源文件的行覆盖率 MUST 不低于 80%，低于时检查 MUST 失败并指出文件和数值。没有被任何测试编译到的源文件 MUST 按 0% 计。`cxx/src` 下没有 C++ 源文件时，检查 MUST 报告 0 个文件并以成功结束。
+
+#### Scenario: 还没有 C++ 源码时的覆盖率检查
+- **WHEN** `cxx/src` 下没有 C++ 源文件
+- **THEN** `make coverage` 报告检查了 0 个文件并通过，CI 里这一步照常运行而不是被跳过
 
 #### Scenario: 某个文件低于门槛
 - **WHEN** 某个源文件的行覆盖率是 79%
@@ -60,7 +64,11 @@
 
 ### Requirement: clang-tidy 零告警
 
-固定版本的 clang-tidy 对 `cxx/` 下的 C++ 源码 MUST 零告警。启用的检查 MUST 包含标识符命名：类型为 PascalCase，函数和变量为 snake_case；导出给 Fortran 的符号 MUST 允许以下划线结尾的小写形式。
+固定版本的 clang-tidy 对 `cxx/` 下的 C++ 源码 MUST 零告警。启用的检查 MUST 包含标识符命名：类型为 PascalCase，函数和变量为 snake_case；导出给 Fortran 的符号 MUST 允许以下划线结尾的小写形式。`cxx/` 下没有任何 `.cpp` 编译单元时，检查 MUST 报告 0 个文件并以成功结束。
+
+#### Scenario: 还没有 C++ 编译单元时的 clang-tidy
+- **WHEN** `cxx/` 下没有任何 `.cpp` 文件，只有 `cxx/test/check.hpp` 这样的头文件
+- **THEN** `make tidy` 报告检查了 0 个文件并通过，CI 里这一步照常运行而不是被跳过
 
 #### Scenario: 类型名不合约定
 - **WHEN** 某个类型名不是 PascalCase
@@ -80,7 +88,15 @@
 
 ### Requirement: CodeQL 分析
 
-CI MUST 对 `cxx/` 下的 C++ 源码运行 CodeQL 分析，有任何结果时该 CI 作业 MUST 失败。上游的 C 源文件 MUST NOT 被纳入分析。
+CI MUST 对 `cxx/` 下的 C++ 源码运行 CodeQL 分析，有任何结果时该 CI 作业 MUST 失败。上游的 C 源文件 MUST NOT 被纳入分析。`cxx/` 下没有任何 `.cpp` 编译单元时，该作业 MUST 照常运行，报告 0 个文件并以成功结束，MUST NOT 被跳过，也 MUST NOT 因为构建里没有源码而失败。
+
+#### Scenario: 还没有 C++ 编译单元时的 CodeQL 作业
+- **WHEN** 一个 PR 的 `cxx/` 下没有任何 `.cpp` 文件
+- **THEN** CodeQL 作业运行并报告 0 个文件，结论为成功，`All checks passed` 不受影响
+
+#### Scenario: 干净的 C++ 源码
+- **WHEN** 一个 PR 的 `cxx/src` 下有 C++ 源文件及其单元测试，CodeQL 没有任何结果
+- **THEN** CodeQL 作业实际执行了分析，报告的文件数大于 0，结论为成功
 
 #### Scenario: 引入有缺陷的代码
 - **WHEN** 一个 PR 往 `cxx/src` 里引入 CodeQL 能识别的缺陷
@@ -92,7 +108,11 @@ CI MUST 对 `cxx/` 下的 C++ 源码运行 CodeQL 分析，有任何结果时该
 
 ### Requirement: 文件命名与目录布局
 
-fork 自有的 C++ 源文件 MUST 位于 `cxx/src` 或 `cxx/test`，文件名 MUST 为 snake_case，扩展名 MUST 为 `.cpp` 或 `.hpp`。Fortran 胶水 MUST 位于 `cxx/fortran`。违反时提交 MUST 被阻止。
+fork 自有的 C++ 源文件 MUST 位于 `cxx/src` 或 `cxx/test`，文件名 MUST 为 snake_case，扩展名 MUST 为 `.cpp` 或 `.hpp`。
+
+fork 自有的 Fortran 源文件（扩展名 `.F`、`.F90`，不分大小写）和头文件（`.h`）MUST 位于 Fortran 胶水目录 `cxx/fortran`。`.h` MUST 一律按 Fortran 头文件对待：C++ 头文件只用 `.hpp`。snake_case 的要求不适用于 `cxx/fortran` 下的文件。本要求只管位置：`cxx/fortran` 里允许哪些文件由 `hybrid-build` 规格的“Fortran 胶水不得覆盖内核源文件”决定，那里只允许 `.F` 与 `.h`，所以 `.F90` 文件在 fork 自有的目录里没有可放的位置。
+
+上游目录（`constraints.yaml` 的 `code_canonicality.upstream_owned_roots`）下的文件不受本要求约束。违反时提交 MUST 被阻止，报错 MUST 指出该文件和约定的位置。
 
 #### Scenario: 文件名不是 snake_case
 - **WHEN** 暂存 `cxx/src/PrintMessage.cpp`
@@ -105,6 +125,30 @@ fork 自有的 C++ 源文件 MUST 位于 `cxx/src` 或 `cxx/test`，文件名 MU
 #### Scenario: C++ 源文件放在 cxx 之外
 - **WHEN** 暂存 `scripts/helper.cpp`
 - **THEN** 提交被阻止
+
+#### Scenario: Fortran 源文件放在 C++ 目录里
+- **WHEN** 暂存 `cxx/src/foo.F` 或 `cxx/test/foo.F`
+- **THEN** 提交被阻止，报错指出该文件和约定的位置 `cxx/fortran`
+
+#### Scenario: Fortran 源文件放在 cxx 之外
+- **WHEN** 暂存 `scripts/foo.F`
+- **THEN** 提交被阻止，报错指出约定的位置 `cxx/fortran`
+
+#### Scenario: 其它 Fortran 扩展名与大小写
+- **WHEN** 暂存 `scripts/foo.f90`
+- **THEN** 提交被阻止，报错指出约定的位置 `cxx/fortran`
+
+#### Scenario: 头文件放在 cxx/fortran 之外
+- **WHEN** 暂存 `cxx/src/foo.h`
+- **THEN** 提交被阻止，报错指出 `.h` 头文件只能在 `cxx/fortran`
+
+#### Scenario: Fortran 胶水在约定的位置
+- **WHEN** 暂存 `cxx/fortran/foo.F` 或 `cxx/fortran/foo.h`
+- **THEN** 本检查通过
+
+#### Scenario: 上游目录下的 Fortran 文件
+- **WHEN** 一次上游同步在 `pkg/` 下带来新的 Fortran 源文件
+- **THEN** 本检查不拦它
 
 ### Requirement: 门槛进入 CI 汇总并自证
 

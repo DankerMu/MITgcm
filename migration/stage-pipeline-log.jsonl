@@ -1,0 +1,1 @@
+{"date": "2026-12-22", "change": "port-readiness", "grill_gate": "passed:branches=39,open=5", "rounds": 3, "gate_net_catch": 4, "p0": {"in": 0, "resolved": 0, "residual": 0}, "p1": {"resolved": 35, "carried": 1}, "regressions": 2, "approx_subagent_calls": 15, "verdict": "residual"}
