@@ -3,7 +3,7 @@
 # verification cluster. Submitted by scripts/oracle/hpc.sh; not run by hand.
 #
 # usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS
-#   DIR      oracle work directory on the cluster (holds repo.git, src/, jobs/)
+#   DIR      oracle work directory on the cluster (layout below)
 #   EXP      experiment name under verification/
 #   PIN      oracle pin: the commit whose pure-Fortran build is the reference
 #   CAND     candidate commit
@@ -14,8 +14,19 @@
 #                  refactor_contract.oracle.genmake_flags (may be empty)
 #
 # Reference and candidate get separate checkouts and are built and run in-tree,
-# the way verification/testreport does, on the same node in the same job: the
+# the way verification/testreport does, on the same kind of node: the
 # reference is only valid for the compiler and CPU it was produced on.
+#
+# Layout of DIR. Jobs that run at the same time share repo.git, which they only
+# read, and the cache, where an entry is either complete or absent.
+#   repo.git                   bare repository
+#   src/job.XXXXXX/{ref,cand}  checkouts of one job, removed when it exits; no ref
+#                              when the reference comes from the cache
+#   cache/PIN/ID/fingerprint   what these outputs are valid for; ID is its checksum
+#   cache/PIN/ID/EXP/INPUT/RUNMODE/   the reference's run directory without its
+#                              symlinks (inputs). An entry being written is a
+#                              sibling named .tmp.XXXXXX, not a run mode.
+#   jobs/EXP/INPUT/RUNMODE/CAND/      harness, slurm.log and verdict (see hpc.sh)
 set -u
 
 if [ "$#" -ne 8 ]; then
@@ -23,9 +34,9 @@ if [ "$#" -ne 8 ]; then
   exit 2
 fi
 DIR=$1 EXP=$2 PIN=$3 CAND=$4 OPTFILE=$5 NJOBS=$6 MODE=$7 GENMAKE_FLAGS=$8
-JOBDIR="$DIR/jobs/$EXP/$CAND"
-STATE="$DIR/state/$EXP"
-mkdir -p "$STATE" "$DIR/src"
+ITEM="$EXP/input/single" # input set and run mode are fixed; hpc.sh uses the same path
+JOBDIR="$DIR/jobs/$ITEM/$CAND"
+mkdir -p "$DIR/src"
 rm -f "$JOBDIR/verdict"
 
 # verdict STATUS DETAIL — record the outcome where hpc.sh reads it.
@@ -34,22 +45,53 @@ verdict() {
   echo "oracle: $1 — $2"
 }
 
-# fingerprint SRC — what a cached reference is valid for.
+# give_up DETAIL — end without a judgment of the candidate.
+give_up() {
+  verdict ERROR "$1"
+  exit 2
+}
+
+# cleanup — remove what this job made with mktemp, and nothing else. A failure is
+# only reported: the verdict stands.
+work="" partial=""
+cleanup() {
+  trap '' TERM INT HUP # a second signal must not stop the removal half way
+  case "$partial" in
+    "$DIR"/cache/*/.tmp.?*) rm -rf "$partial" || echo "oracle: could not remove $partial" >&2 ;;
+  esac
+  case "$work" in
+    "$DIR"/src/job.?*)
+      rm -rf "$work" && echo "oracle: removed the checkouts of this job" ||
+        echo "oracle: could not remove $work" >&2
+      ;;
+  esac
+}
+# With a handler of its own, a signal waits for the running build or model to
+# end; with EXIT alone, bash would delete the checkout under it.
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+
+# fingerprint — what a cached reference is valid for.
 fingerprint() {
   gfortran --version | head -1
   uname -m
   lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1
-  sha1sum < "$1/tools/build_options/$OPTFILE"
+  git --git-dir="$DIR/repo.git" show "$PIN:tools/build_options/$OPTFILE" | sha1sum
+  statuses=("${PIPESTATUS[@]}") # unread, every optfile would have the same checksum
+  [ "${statuses[0]}" -eq 0 ] || return 1
   echo "genmake2 flags: $GENMAKE_FLAGS"
 }
 
-# checkout ROLE SHA — a detached worktree of SHA at $DIR/src/ROLE-SHA.
+# checkout ROLE SHA — export the tree of SHA to $work/ROLE.
 checkout() {
-  src="$DIR/src/$1-$2"
-  if [ ! -e "$src/.git" ]; then
-    git --git-dir="$DIR/repo.git" worktree prune
-    git --git-dir="$DIR/repo.git" worktree add --quiet --detach --force "$src" "$2" || return 1
-  fi
+  src="$work/$1"
+  mkdir "$src" || return 1
+  # -m: with commit times, a node whose clock is behind would see future sources.
+  git --git-dir="$DIR/repo.git" archive "$2" | tar -xmf - -C "$src"
+  statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
+  [ "${statuses[*]}" = "0 0" ] || return 1
   if [ ! -d "$src/verification/$EXP/code" ] || [ ! -d "$src/verification/$EXP/input" ]; then
     echo "oracle: experiment \"$EXP\" has no code/ and input/ directory at $2" >&2
     return 1
@@ -62,7 +104,6 @@ checkout() {
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_and_run() {
   exp_dir="$1/verification/$EXP"
-  git -C "$1" clean -fdxq -- "verification/$EXP/build" "verification/$EXP/run"
   (
     cd "$exp_dir/build" &&
       ../../../tools/genmake2 -mods=../code "-of=../../../tools/build_options/$OPTFILE" $GENMAKE_FLAGS > genmake.log 2>&1 &&
@@ -94,27 +135,39 @@ build_and_run() {
   fi
 }
 
+# store RUN — copy the run directory RUN, subdirectories included since the
+# comparator must see them, to the cache entry. If another job was first, the rename
+# fails and its entry is used; mv would move this copy into that entry instead.
+store() {
+  mkdir -p "${entry%/*}" && partial=$(mktemp -d "${entry%/*}/.tmp.XXXXXX") ||
+    give_up "could not create a temporary cache entry"
+  cp -RP "$1/." "$partial/" && find "$partial" -type l -exec rm -f {} + ||
+    give_up "could not copy the reference output to the cache"
+  printf '%s\n' "$want" > "$DIR/cache/$PIN/$id/fingerprint" ||
+    give_up "could not write the fingerprint to the cache"
+  if python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$partial" "$entry" 2> /dev/null; then
+    partial=""
+  elif [ ! -d "$entry" ]; then
+    give_up "could not move the reference output into its cache entry"
+  fi
+}
+
 echo "oracle: experiment=$EXP mode=$MODE pin=$PIN candidate=$CAND genmake_flags=\"$GENMAKE_FLAGS\""
 
-# Old candidate checkouts are evidence of past jobs, not state: drop them so the
-# work directory stays bounded. The verdict files under jobs/ are kept.
-for old in "$DIR"/src/cand-*; do
-  [ -d "$old" ] && [ "$old" != "$DIR/src/cand-$CAND" ] &&
-    git --git-dir="$DIR/repo.git" worktree remove --force "$old" 2>/dev/null
-done
+work=$(mktemp -d "$DIR/src/job.XXXXXX") || give_up "could not create a directory for the checkouts"
 
 # ── Reference ──────────────────────────────────────────────────
-checkout ref "$PIN" || { verdict ERROR "could not check out the oracle pin $PIN"; exit 2; }
-ref_src="$DIR/src/ref-$PIN"
-ref_run="$ref_src/verification/$EXP/run"
-want=$(fingerprint "$ref_src")
-if [ -f "$STATE/ref-$PIN.env" ] && [ "$(cat "$STATE/ref-$PIN.env")" = "$want" ] && [ -f "$ref_run/output.txt" ]; then
-  echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU"
+want=$(fingerprint) || give_up "could not read tools/build_options/$OPTFILE at the oracle pin $PIN"
+id=$(printf '%s\n' "$want" | sha1sum | cut -d ' ' -f 1)
+[ -n "$id" ] || give_up "could not compute the fingerprint id"
+entry="$DIR/cache/$PIN/$id/$ITEM"
+if [ -d "$entry" ]; then
+  echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
 else
-  rm -f "$STATE/ref-$PIN.env"
-  build_and_run "$ref_src" || { verdict ERROR "the reference build or run failed"; exit 2; }
-  printf '%s\n' "$want" > "$STATE/ref-$PIN.env"
-  echo "oracle: reference for $EXP at $PIN built and run"
+  checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"
+  build_and_run "$work/ref" || give_up "the reference build or run failed"
+  store "$work/ref/verification/$EXP/run"
+  echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
 fi
 
 if [ "$MODE" = ref ]; then
@@ -127,17 +180,10 @@ if [ "$MODE" != compare ]; then
 fi
 
 # ── Candidate: always a fresh checkout, build and run ──────────
-if [ -d "$DIR/src/cand-$CAND" ]; then
-  git --git-dir="$DIR/repo.git" worktree remove --force "$DIR/src/cand-$CAND" || {
-    verdict ERROR "could not remove the stale candidate checkout"
-    exit 2
-  }
-fi
-checkout cand "$CAND" || { verdict ERROR "could not check out the candidate $CAND"; exit 2; }
-cand_src="$DIR/src/cand-$CAND"
-build_and_run "$cand_src" || { verdict FAIL "the candidate build or run failed"; exit 1; }
+checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
+build_and_run "$work/cand" || { verdict FAIL "the candidate build or run failed"; exit 1; }
 
-summary=$(python3 "$JOBDIR/compare-runs.py" "$ref_run" "$cand_src/verification/$EXP/run" 2>&1)
+summary=$(python3 "$JOBDIR/compare-runs.py" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
 rc=$?
 printf '%s\n' "$summary"
 case "$rc" in

@@ -153,7 +153,7 @@ case "$remote_dir" in
 esac
 remember_names "$local_names
 $remote_names"
-jobdir="$remote_dir/jobs/$exp/$sha"
+jobdir="$remote_dir/jobs/$exp/input/single/$sha" # JOBDIR in job.sh
 
 finish() {
   verdict=$(ssh_do "sed -n 1,2p '$jobdir/verdict' 2>/dev/null")
