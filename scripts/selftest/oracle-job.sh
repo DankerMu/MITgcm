@@ -170,10 +170,11 @@ fresh_job() {
   git clone --quiet --bare "$job_source" "$job_dir/repo.git" || exit 1
 }
 
+job_comparator="$fx/scripts/oracle/compare-runs.py"
 # prepare_job DIR EXP PIN CAND... — the first half of submit_job.
 prepare_job() {
   job_out="$1/jobs/$2/input/single/$4"
-  mkdir -p "$job_out" && cp "$fx/scripts/oracle/compare-runs.py" "$job_out/" || return 125
+  mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
   rm -f "$job_out/verdict"
 }
 
@@ -217,6 +218,14 @@ job_optfile=fixture_a
 job_flags=""
 run_job() {
   submit_job "$job_dir" exp1 "$job_pin" "$2" "$job_optfile" 2 "$1" "$job_flags"
+}
+
+# stand_in_job TEXT — compare $job_same with TEXT in place of the comparator, for
+# this submission only: the local value ends with the function.
+stand_in_job() {
+  local job_comparator="$job_root/stand-in.py"
+  printf '%s' "$1" > "$job_comparator"
+  run_job compare "$job_same"
 }
 
 # expect_job NAME STATUS VERDICT DETAIL BUILDS TEXTS CMD... — CMD must exit with
@@ -311,6 +320,20 @@ expect_job "J5 candidate with another output" 1 FAIL "candidate $job_different d
   "monitor line 1 differs: expected \"%MON eta_max = 1.25\", got \"%MON eta_max = 1.26\"
 Eta.0000000010.data  state file differs byte-for-byte" run_job compare "$job_different"
 expect_accept "job: J13 verdict of the previous candidate kept" grep -qx PASS "$job_kept"
+# The comparator reaches no conclusion, whatever its exit status. C2 is the real one
+# cut off inside its own headline, which python3 then echoes, indented. C5 does
+# conclude, then crashes.
+job_undecided="exp1: the comparator could not compare the runs"
+job_headline="compare: candidate does not reproduce the reference"
+expect_job "C1 empty comparator" 2 ERROR "$job_undecided" cand "" stand_in_job ""
+expect_job "C2 comparator cut off in its headline" 2 ERROR "$job_undecided" cand "SyntaxError
+$job_headline" stand_in_job "$(sed "/$job_headline/q" "$job_comparator" | sed '$s/reference (.*/reference (/')"
+job_text="compare: 1 monitor lines and 2 of 3 state files identical."
+expect_job "C3 exit 0 without a conclusion" 2 ERROR "$job_undecided" cand "$job_text" stand_in_job "print('$job_text')"
+expect_job "C4 exit 1 without a conclusion" 2 ERROR "$job_undecided" cand "stand-in: stopped" \
+  stand_in_job "raise SystemExit('stand-in: stopped')"
+expect_job "C5 crash after the conclusion" 1 FAIL "candidate $job_same differs from pin $job_pin" cand "RuntimeError" \
+  stand_in_job "print('stand-in: a warning\n$job_headline (1 differences):', flush=True); raise RuntimeError"
 expect_job "J6 candidate does not build" 1 FAIL "the candidate build or run failed" cand \
   "build failed in
 stub make: broken.F does not compile" run_job compare "$job_broken"
