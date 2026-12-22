@@ -180,7 +180,7 @@ Max 10 entries, dated, pruned at milestones. An undated note is unverifiable —
 
 - PRs target `master` on `origin`. Never open a PR or an issue against the upstream MITgcm repository.
 - `.github/PULL_REQUEST_TEMPLATE.md` is upstream's; add a `## Runtime evidence` section by hand with the `make check` and `make compare` output.
-- Above 400 changed lines, split the PR. Upstream syncs and control-plane bootstraps take the `diff-limit-exempt` label with a justification.
+- Above 400 changed lines, split the PR. Upstream syncs, control-plane bootstraps and OpenSpec change documents take the `diff-limit-exempt` label with a justification.
 
 ### Branch model
 
@@ -228,7 +228,7 @@ Agents check this table before editing. Touching a listed path needs the owner's
 
 ### What agents may not do
 
-- Commit or push directly to `master`; force-push to any shared branch; use `--no-verify`.
+- Commit or push directly to `master`; merge a pull request (the owner merges every PR, decided 2026-12-22); force-push to any shared branch; use `--no-verify`.
 - Push to, or open PRs and issues against, the upstream MITgcm repository.
 - Add a third-party dependency without the owner's approval.
 - Edit a frozen path, the oracle pin, the allowlist or the comparator without flagging it for the owner's review.

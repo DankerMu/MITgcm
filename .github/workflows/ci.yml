@@ -71,7 +71,7 @@ jobs:
           lines=$(git diff --diff-filter=ACMR --ignore-all-space "$BASE_SHA"...HEAD -- . | grep -c '^[+-][^+-]' || true)
           echo "diff-size: $lines changed lines (limit: $max)"
           if [ "$lines" -gt "$max" ]; then
-            echo "::error::PR exceeds the ${max}-line diff limit. Split it, or add the 'diff-limit-exempt' label with a justification in the PR description (upstream syncs and control-plane bootstraps qualify)."
+            echo "::error::PR exceeds the ${max}-line diff limit. Split it, or add the 'diff-limit-exempt' label with a justification in the PR description (upstream syncs, control-plane bootstraps and OpenSpec change documents qualify)."
             exit 1
           fi
 
