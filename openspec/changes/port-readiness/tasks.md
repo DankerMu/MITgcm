@@ -24,7 +24,7 @@ Minimal mergeable slice: 任务 1.1 的脱敏先合并。它只改 `hpc.sh` 的�
 ## 2. 判定器：对拍项身份与存储布局
 
 - [ ] 2.1 在 `scripts/test-guardrails.sh` 里加入能在本机驱动 `scripts/oracle/job.sh` 的夹具：夹具仓库加桩工具（假的 genmake2、make、可执行文件和系统查询命令），先覆盖现有行为（构建参考、复用缓存、给出结论）。验证：`make test-guardrails` 的新用例通过；把 `job.sh` 里“指纹一致才复用缓存”的判断改坏后，对应用例失败
-- [ ] 2.2 `job.sh`：每个作业自建参考与候选的检出，退出时删除；参考输出（运行目录里的普通文件）复制到按锁定版本、指纹、实验、输入集、运行方式组织的缓存，缓存与候选无关；结论文件按（实验、输入集、运行方式、候选）存放。验证：夹具用例“两个作业同时运行，结论与单独运行相同”“作业结束后检出不存在、缓存与结论仍在”“指纹不同时重建参考”通过
+- [ ] 2.2 `job.sh`：每个作业自建参考与候选的检出，退出时删除；参考输出（运行目录里的普通文件）复制到按锁定版本、指纹、实验、输入集、运行方式组织的缓存，缓存与候选无关；结论文件按（实验、输入集、运行方式、候选）存放。验证：夹具用例“两个作业同时运行，结论与单独运行相同”“作业结束后检出不存在、缓存与结论仍在”“指纹不同时重建参考”通过；集群证据：`make compare`（不带参数）结论为 `PASS`，证明存储布局的改动没有破坏已有的对拍
 - [ ] 2.3 `Makefile`、`hpc.sh`、`job.sh`：`make compare`、`make compare-result`、`make oracle-ref` 三个目标贯通 `EXP=`、`INPUT=`、`RUNMODE=`（前两个另有 `REV=`），缺省值相同：冒烟实验、主输入集、`single`、当前提交（耦合实验缺省取 `coupled`，在第 11 组加入）。写结论的只有 `compare`（`make sweep` 在第 12 组加入，写的是同一处）；`compare-result` 不提交作业，只返回所指明对拍项的结论；`oracle-ref` 只为所指明的实验、输入集、运行方式准备参考输出，只写参考输出缓存和自己的准备记录（按实验、输入集、运行方式、锁定版本存放，与结论分开），不写、不覆盖、不删除任何结论，以退出码 0 或 2 报告参考是否就绪，输出不用 `PASS`、`FAIL`、`ERROR`，提交作业前先删掉自己上一次的准备记录；等待作业时连接断开，`compare` 的提示指向 `make compare-result`，`oracle-ref` 的提示指向重新运行 `make oracle-ref`。本组只实现主输入集与 `single`，其它取值下 `compare` 的结论为 `ERROR`，`oracle-ref` 以退出码 2 结束并说明原因；结论行写明实验、输入集、运行方式、候选、锁定版本和文件数。验证：夹具用例（沿用任务 1.1 的桩 ssh，另加桩 sbatch，驱动真实的 `hpc.sh` 和 `job.sh`）“未知运行方式得 `ERROR`、退出码 2”“`compare-result` 重读指定输入集与运行方式的结论且不提交作业”（桩远端目录里预置两个对拍项的结论文件）“该对拍项没有结论而同一候选的其它对拍项有结论时，`compare-result` 得退出码 2”“`oracle-ref` 的输出写明实验、输入集、运行方式和锁定版本，其中没有 `PASS`”“参考构建失败时 `oracle-ref` 得退出码 2，没有写下任何结论文件”“预置 `REV=<锁定版本>` 的 `FAIL` 结论之后，同一实验、输入集、运行方式的 `oracle-ref` 成功，`compare-result REV=<锁定版本>` 仍给出原来那条 `FAIL` 结论行、退出码 1”“从未对拍过时，成功的 `oracle-ref` 之后 `compare-result REV=<锁定版本>` 仍得退出码 2”“`oracle-ref` 等待作业时连接断开，提示指向重新运行 `make oracle-ref`，没有 `compare-result`”“参考已在缓存里、指纹一致时，再运行 `oracle-ref` 不调用构建”“上一次的准备记录是已就绪、这一次的作业没写下记录就结束时，`oracle-ref` 得退出码 2”通过；把 `oracle-ref` 改回在结论的位置写 `PASS` 之后，这两条锁定版本的用例失败
 - [ ] 2.4 集群证据：`make compare`（不带参数）结论为 `PASS`，结论行含输入集与运行方式；紧接着再运行一次，日志显示参考取自缓存；随后 `make compare-result` 给出同一条结论行；再运行 `make oracle-ref`，退出码为 0，输出说明参考已就绪、不含结论，之后 `make compare-result` 仍给出同一条结论行
 - [ ] 2.5 同步 `AGENTS.md` 的 Daily commands 与 Verification Matrix 中 `make compare`、`make compare-result`、`make oracle-ref` 的写法，以及 `constraints.yaml` 的 `verification` 镜像。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
@@ -57,6 +57,7 @@ Minimal mergeable slice: atomic - 两个忽略类缺任何一个，冒烟对拍�
 - [ ] 5.1 `constraints.yaml` 的 `stack.tools.netcdf4` 固定 Python netCDF4 模块的版本；守卫自测通过这个固定版本生成合成的 NetCDF 夹具并运行比对器。验证：`make test-guardrails` 在没有系统级 netCDF4 的机器上也能运行这些用例
 - [ ] 5.2 `compare-runs.py`：`.nc` 文件按内容比对（维度，变量的名字、类型、形状、属性、数据，全局属性），只放过 `build_user`、`build_host`、`build_date` 的值；模块只在遇到 `.nc` 文件时加载。验证：夹具用例“只有三个属性的值不同通过”“变量数据不同被拒”“其它全局属性不同被拒”“维度或变量集合不同被拒”“参考侧读不出来得退出码 2、候选侧读不出来被拒”通过
 - [ ] 5.3 `AGENTS.md` 的 Stack 表与 `constraints.yaml` 的工具清单记录 netCDF4；`CONTEXT.md` 的 Public Interfaces 表增加 NetCDF 文件一行（按内容比对，只放过三个构建身份属性），Core Invariants 第一条同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 的不变量与接口表同时写有标准输出全文、NetCDF 内容和其余文件逐字节三条规则
+- [ ] 5.4 集群证据：`make compare`（冒烟实验）结论为 `PASS`，证明新增的 `.nc` 规则没有破坏已有的对拍。冒烟实验不产生 `.nc` 文件；`.nc` 文件的真实对拍是任务 7.4
 
 Suggested fixture level: expanded - 新增一种文件格式的读取和判定规则
 Minimal mergeable slice: atomic - 内容比对的规则要靠固定版本的模块生成夹具才能自测，二者分开合并，要么规则没有测试，要么固定的版本没有使用者
@@ -100,7 +101,7 @@ Minimal mergeable slice: atomic - 运行目录与链接顺序分开合并，会�
 落地顺序：本组紧接第 4 组落地，先于第 5 到 8 组（可行性批准的条件 2：MPI 运行方式最先；`design.md` 的 Migration Plan）。本组落地时还没有备用输入集（第 8 组）、构建完整性检查（第 6 组）和 NetCDF 依赖（第 7 组）。
 
 - [ ] 9.1 `job.sh` 的构建与启动：`RUNMODE=mpi` 时以 `-mpi` 构建；`code/` 下每个 `<名字>_mpi` 以 `<名字>` 为名链接进一个生成的 mods 目录，在 `-mods` 里排在 `../code` 之前；第一输入目录里每个 `<名字>.mpi` 在运行目录里充当 `<名字>`，先于普通输入文件链接，只看第一输入目录（本组只有主输入集，第一输入目录就是 `input`；备用输入集的情形在任务 8.1）；以 `SIZE.h_mpi` 的 `nPx*nPy` 个进程启动并允许超额占用核，`mpirun` 的标准输出与标准错误照旧重定向到 `output.txt` 与 `stderr.txt`；实验没有 `SIZE.h_mpi` 时结论 `ERROR`；指纹加入运行方式和 MPI 版本。验证：夹具用例（桩 mpirun）“进程数取自 `SIZE.h_mpi`”“没有 `SIZE.h_mpi` 得 `ERROR`”“运行方式不同不共用缓存”“`CPP_EEOPTIONS.h_mpi` 所在的 mods 目录排在 `../code` 之前”“第一输入目录的 `data.exch2.mpi` 充当 `data.exch2`”“`RUNMODE=single` 时两种替换都不发生”通过
-- [ ] 9.2 MPI 下的正常结束与监视统计量判据：`job.sh` 要求 `mpirun` 的退出状态为 0 且 `STDOUT.0000` 到 `STDOUT.<N-1>` 每个文件都存在并有正常结束消息；`compare-runs.py` 在运行方式为 `mpi` 时到 `STDOUT.0000` 里找 `%MON` 行。验证：夹具用例“某一进程的 `STDOUT.NNNN` 没有结束消息时，候选侧得 `FAIL`、参考侧得 `ERROR`”“`mpirun` 返回非零得 `FAIL`”“参考的 `STDOUT.0000` 没有 `%MON` 行得退出码 2”“只有 0 号进程有 `%MON` 行时通过”通过
+- [ ] 9.2 正常结束与监视统计量判据按运行方式定：`job.sh` 在 MPI 下要求 `mpirun` 的退出状态为 0 且 `STDOUT.0000` 到 `STDOUT.<N-1>` 每个文件都存在并有正常结束消息，在单进程下要求可执行文件的退出状态为 0 且 `output.txt` 有正常结束消息（今天只看消息）；`compare-runs.py` 在运行方式为 `mpi` 时到 `STDOUT.0000` 里找 `%MON` 行。验证：夹具用例“某一进程的 `STDOUT.NNNN` 没有结束消息时，候选侧得 `FAIL`、参考侧得 `ERROR`”“`mpirun` 返回非零得 `FAIL`”“单进程的可执行文件返回非零时，候选侧得 `FAIL`、参考侧得 `ERROR`，即使 `output.txt` 有正常结束消息”“参考的 `STDOUT.0000` 没有 `%MON` 行得退出码 2”“只有 0 号进程有 `%MON` 行时通过”通过
 - [ ] 9.3 集群证据，只用不编译 `mnc`、`profiles`、`obsfit` 的实验（包列表里没有这三个包；genmake2 只在 NetCDF 检测失败时关它们，`tools/genmake2:2518-2548`）：本组落地时还没有关包检查，带着被关掉的包跑出来的 `PASS` 不能当证据。下面三个实验都符合。冒烟实验（没有 `code/packages.conf`，用缺省包列表）的 `make compare RUNMODE=mpi` 与 `make compare RUNMODE=mpi REV=<锁定版本>` 结论都是 `PASS`；`dome`（进程数 12，范围内唯一）的 `make compare EXP=dome RUNMODE=mpi` 结论为 `PASS`；`adjustment.cs-32x32x1`（有 `CPP_EEOPTIONS.h_mpi` 和 `data.exch2.mpi`）的 `make compare EXP=adjustment.cs-32x32x1 RUNMODE=mpi` 结论为 `PASS`。MPI 下出现两个忽略类之外的差异时停下报给所有者
 - [ ] 9.4 `AGENTS.md` 已知盲区里“单进程，没有 MPI”的表述改为事实。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
@@ -109,7 +110,7 @@ Minimal mergeable slice: atomic - 构建选项、MPI 专用文件的替换、启
 
 ## 10. 判定器：多线程运行方式
 
-- [ ] 10.1 `job.sh`：`RUNMODE=mth` 时以 `-omp` 构建，`eedata.mth` 充当 `eedata`，线程数取其 `nTx*nTy`；找不到 `eedata.mth` 时结论 `ERROR`。验证：夹具用例“线程数取自 `eedata.mth`”“备用输入集没有 `eedata.mth` 时取主输入集的”“都没有得 `ERROR`”通过
+- [ ] 10.1 `job.sh`：`RUNMODE=mth` 时以 `-omp` 构建，第一输入目录（主输入集是 `input`，备用输入集是它自己的目录）里的 `eedata.mth` 充当 `eedata`，线程数取其 `nTx*nTy`；第一输入目录里没有 `eedata.mth` 时结论 `ERROR`，备用输入集不取主输入集的（testreport 在多线程下只运行自己有 `eedata.mth` 的备用输入集）；结束判据与单进程相同：可执行文件的退出状态为 0 且 `output.txt` 有正常结束消息。验证：夹具用例“线程数取自 `eedata.mth`”“备用输入集自己没有 `eedata.mth` 时不取主输入集的，得 `ERROR`”“主输入集没有 `eedata.mth` 得 `ERROR`”“可执行文件返回非零得 `FAIL`”通过
 - [ ] 10.2 集群证据：一个实验的 `make compare RUNMODE=mth` 与 `make compare RUNMODE=mth REV=<锁定版本>` 结论都是 `PASS`。多线程下出现两个忽略类之外的差异时停下报给所有者
 - [ ] 10.3 `AGENTS.md` 已知盲区里“没有多线程”的表述改为事实。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
@@ -118,7 +119,7 @@ Minimal mergeable slice: atomic - 构建选项、`eedata` 和线程数同时到�
 
 ## 11. 判定器：耦合实验
 
-- [ ] 11.1 `job.sh` 的构建与启动：`EXP=cpl_aim+ocn` 时按三个构建目录各自的 `genmake_local` 构建耦合器、海洋、大气；运行目录的布局沿用 `tools/run_cpl_test`；一条 `mpirun` 各启动一个进程，它的标准输出与标准错误重定向到 `output.txt` 与 `stderr.txt`；备用输入集 `icedyn`；不指定 `RUNMODE` 时运行方式取 `coupled`，指定其它运行方式时结论 `ERROR`。验证：夹具用例“三个可执行文件在同一次启动里”“三个组件的输出都参与比对”“不指定 `RUNMODE` 时结论行的运行方式为 `coupled`”“`RUNMODE=single` 得 `ERROR`”通过
+- [ ] 11.1 `job.sh` 的构建与启动：`EXP=cpl_aim+ocn` 时按三个构建目录各自的 `genmake_local` 构建耦合器、海洋、大气，三个构建目录的 `genmake.out` 各用任务 6.1 的同一段检查查一次，任一组件关包或文件不存在即该侧构建失败；运行目录的布局沿用 `tools/run_cpl_test`；一条 `mpirun` 各启动一个进程，它的标准输出与标准错误重定向到 `output.txt` 与 `stderr.txt`；备用输入集 `icedyn`；不指定 `RUNMODE` 时运行方式取 `coupled`，指定其它运行方式时结论 `ERROR`。验证：夹具用例“三个可执行文件在同一次启动里”“三个组件的输出都参与比对”“不指定 `RUNMODE` 时结论行的运行方式为 `coupled`”“`RUNMODE=single` 得 `ERROR`”“任一组件在参考侧关包得 `ERROR`、在候选侧关包得 `FAIL`，都指出包名”通过
 - [ ] 11.2 耦合下的正常结束与监视统计量判据：`job.sh` 要求 `mpirun` 的退出状态为 0 且海洋、大气各自的 `STDOUT.0000` 有正常结束消息，不要求耦合器有；`compare-runs.py` 在运行方式为 `coupled` 时要求海洋、大气各自的 `STDOUT.0000` 都有 `%MON` 行。验证：夹具用例“大气的 `STDOUT.0000` 没有结束消息得 `FAIL`”“`mpirun` 返回非零得 `FAIL`”“耦合器的输出里没有结束消息仍算正常结束”“参考里大气没有 `%MON` 行得退出码 2 并指出组件”通过
 - [ ] 11.3 集群证据：`make compare EXP=cpl_aim+ocn`、`make compare EXP=cpl_aim+ocn INPUT=icedyn` 与 `make compare EXP=cpl_aim+ocn REV=<锁定版本>` 结论都是 `PASS`
 - [ ] 11.4 `CONTEXT.md` 的范围不变量注明耦合器可执行文件保持纯 Fortran。验证：`make check` 通过
@@ -171,12 +172,12 @@ Minimal mergeable slice: atomic - 检查脚本、夹具用例和 CI 接入合起
 
 ## 16. C++ 质量门槛：clang-tidy 与命名
 
-- [ ] 16.1 命名守卫扩展，两条位置规则，都照旧跳过上游目录（`code_canonicality.upstream_owned_roots`）：fork 自有的 C++ 源文件必须在 `cxx/src` 或 `cxx/test`，文件名 snake_case，扩展名 `.cpp` 或 `.hpp`；fork 自有的 Fortran 源文件（`.F`、`.F90`，不分大小写）和头文件（`.h`）必须在 `cxx/fortran`，`.h` 一律归这一类、不按 C++ 头文件检查，`cxx/fortran` 下的文件不要求 snake_case，报错指出该文件和约定的位置；`constraints.yaml` 记录布局和两类扩展名。验证：夹具用例“`cxx/src/PrintMessage.cpp` 被拒”“`cxx/src/print.cc` 被拒”“`scripts/helper.cpp` 被拒”“`cxx/src/print.cpp` 通过”“`cxx/src/foo.F` 被拒并指出 `cxx/fortran`”“`cxx/test/foo.F` 被拒”“`scripts/foo.F` 被拒”“`scripts/foo.f90` 被拒”“`cxx/src/foo.h` 被拒”“`cxx/fortran/foo.F` 通过”“`cxx/fortran/foo.h` 通过”“上游目录下新增的 `pkg/demo/demo.F` 通过”通过
+- [ ] 16.1 命名守卫扩展，两条位置规则，都照旧跳过上游目录（`code_canonicality.upstream_owned_roots`）：fork 自有的 C++ 源文件必须在 `cxx/src` 或 `cxx/test`，文件名 snake_case，扩展名 `.cpp` 或 `.hpp`；fork 自有的 Fortran 源文件（`.F`、`.F90`，不分大小写）和头文件（`.h`）必须在 `cxx/fortran`，`.h` 一律归这一类、不按 C++ 头文件检查，`cxx/fortran` 下的文件不要求 snake_case，报错指出该文件和约定的位置；`constraints.yaml` 记录布局和两类扩展名，并从 `stack.cxx_source_extensions` 里去掉 `h`：格式、复杂度、重复代码、死代码、静态分析五条 C++ 守卫按这个清单选文件，去掉之后不再把 `cxx/fortran` 下的头文件当 C++ 处理，行数守卫照旧看 `cxx/` 下的每个文件。验证：夹具用例“`cxx/src/PrintMessage.cpp` 被拒”“`cxx/src/print.cc` 被拒”“`scripts/helper.cpp` 被拒”“`cxx/src/print.cpp` 通过”“`cxx/src/foo.F` 被拒并指出 `cxx/fortran`”“`cxx/test/foo.F` 被拒”“`scripts/foo.F` 被拒”“`scripts/foo.f90` 被拒”“`cxx/src/foo.h` 被拒”“`cxx/fortran/foo.F` 通过”“`cxx/fortran/foo.h` 通过”“上游目录下新增的 `pkg/demo/demo.F` 通过”“固定格式的 `cxx/fortran/foo.h` 通过格式守卫与静态分析守卫”“`make fmt` 不改动 `cxx/fortran/foo.h`”通过；把 `h` 加回清单之后，后两条失败
 - [ ] 16.2 `.clang-tidy`（每条非默认配置带说明其防范对象的注释）、`constraints.yaml` 的 `stack.tools.clang_tidy` 固定的 clang-tidy 与 `make tidy`；启用标识符命名检查，`extern "C"` 的小写加结尾下划线形式不告警；`cxx/` 下没有任何 `.cpp` 编译单元时报告 0 个文件并以成功结束。验证：夹具用例“类型名不是 PascalCase 被拒”“函数名不是 snake_case 被拒”“导出给 Fortran 的符号通过”“干净的源文件通过”“没有编译单元时报告 0 个文件并通过”通过
-- [ ] 16.3 CI 运行 `make tidy` 并接入 `All checks passed`；`AGENTS.md` 的 Code conventions 中“命名未定”一条改为定稿的约定，已知盲区注明 `cxx/fortran` 下的 `.F` 文件命名守卫只管名字和位置、内容只有行数守卫和胶水覆盖守卫能看到，Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件
+- [ ] 16.3 CI 运行 `make tidy` 并接入 `All checks passed`；`AGENTS.md` 的 Code conventions 中“命名未定”一条改为定稿的约定，已知盲区注明 `cxx/fortran` 下的 `.F` 文件命名守卫只管名字和位置，内容由哪些守卫看到按落地时的事实写（行数守卫；胶水覆盖守卫已存在时一并写上，否则由任务 19.3 补上），“C++ 守卫按扩展名选文件”一条按任务 16.1 之后的事实改写，Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件
 
 Suggested fixture level: compact - 扩展既有守卫并新增一个独立检查
-Minimal mergeable slice: 任务 16.1 的文件命名与布局守卫先合并。它只扩展既有的命名守卫，能独立保绿；clang-tidy 随后
+Minimal mergeable slice: 任务 16.1 的文件命名与布局守卫先合并。它扩展既有的命名守卫，并从 C++ 守卫的选文件清单里去掉 `h`，能独立保绿；clang-tidy 随后
 
 ## 17. C++ 质量门槛：CodeQL
 
@@ -199,7 +200,7 @@ Minimal mergeable slice: atomic - 选择构建方式和符号检查分开合并�
 
 - [ ] 19.1 `migration/census.py` 增加一种输出方式：每行一个“文件名、来源路径、是否在移植清单里”，覆盖 `model/`、`eesupp/`、`pkg/` 下每个受版本控制的源文件和头文件，以及 `eesupp/src`、`pkg/exch2`、`pkg/mnc`、`pkg/regrid` 的每个模板展开出的每个名字；补上 `pkg/mnc` 与 `pkg/regrid` 的展开规则。验证：两次运行的输出相同；标为在移植清单里的来源路径去重后是 82 个，与 `make census` 报告的待移植文件数相同；`exch_xy_rl.F` 的来源是 `eesupp/src/exch_xy_rx.template` 且不在清单里；`exch_s3d_rl.F` 在清单里；`MNC_CW_READWRITE_RL.F` 与 `regrid_scalar_out_RL.F` 各有一行；四个目录的每个模板都至少展开出一个名字
 - [ ] 19.2 新守卫 `scripts/guards/check-glue-shadow.sh`，接入提交钩子和 `make check`：`cxx/fortran` 下只允许 `.F` 与 `.h` 文件；与受保护的名字相同的文件，这个名字的每个来源都必须在移植清单里；报错指出胶水文件和它会覆盖的来源。验证：夹具用例“覆盖内核源文件被拒并指出两个文件”“`cxx/fortran/exch_xy_rl.F` 被拒并指出 `exch_xy_rx.template`”“`cxx/fortran/MNC_CW_READWRITE_RL.F` 被拒”“同名头文件 `EEPARAMS.h` 被拒”“`cxx/fortran/packages.conf` 被拒”“覆盖移植清单里的 `main.F` 通过”“移植清单内模板生成的 `exch_s3d_rl.F` 通过”“新名字的文件通过”通过
-- [ ] 19.3 `AGENTS.md` 的 Enforcement Index 增加这条守卫，已知盲区里“冻结路径守卫只证明 Fortran 文件没变”一条随之更新；`constraints.yaml` 记录该守卫。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
+- [ ] 19.3 `AGENTS.md` 的 Enforcement Index 增加这条守卫，已知盲区里“冻结路径守卫只证明 Fortran 文件没变”一条随之更新，已有“`cxx/fortran` 下的 `.F` 文件”一条时（任务 16.3 写入）补上胶水覆盖守卫；`constraints.yaml` 记录该守卫。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
 Suggested fixture level: compact - 新增一条独立守卫，不改变既有命令的行为
 Minimal mergeable slice: atomic - 守卫是这张名字表的唯一使用者；先合并输出会留下一个没有调用者的选项

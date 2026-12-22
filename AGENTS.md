@@ -180,7 +180,7 @@ Max 10 entries, dated, pruned at milestones. An undated note is unverifiable —
 
 - PRs target `master` on `origin`. Never open a PR or an issue against the upstream MITgcm repository.
 - `.github/PULL_REQUEST_TEMPLATE.md` is upstream's; add a `## Runtime evidence` section by hand with the `make check` and `make compare` output.
-- Above 400 changed lines, split the PR. Upstream syncs and control-plane bootstraps take the `diff-limit-exempt` label with a justification.
+- Above 400 changed lines, split the PR. Upstream syncs, control-plane bootstraps and OpenSpec change documents take the `diff-limit-exempt` label with a justification.
 
 ### Branch model
 

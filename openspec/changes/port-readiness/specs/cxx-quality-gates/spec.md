@@ -110,7 +110,7 @@ CI MUST 对 `cxx/` 下的 C++ 源码运行 CodeQL 分析，有任何结果时该
 
 fork 自有的 C++ 源文件 MUST 位于 `cxx/src` 或 `cxx/test`，文件名 MUST 为 snake_case，扩展名 MUST 为 `.cpp` 或 `.hpp`。
 
-fork 自有的 Fortran 源文件（扩展名 `.F`、`.F90`，不分大小写）和头文件（`.h`）MUST 位于 Fortran 胶水目录 `cxx/fortran`。`.h` MUST 一律按 Fortran 头文件对待：C++ 头文件只用 `.hpp`。snake_case 的要求不适用于 `cxx/fortran` 下的文件。本要求只管位置：`cxx/fortran` 里允许哪些文件由 `hybrid-build` 规格的“Fortran 胶水不得覆盖内核源文件”决定，那里只允许 `.F` 与 `.h`，所以 `.F90` 文件在 fork 自有的目录里没有可放的位置。
+fork 自有的 Fortran 源文件（扩展名 `.F`、`.F90`，不分大小写）和头文件（`.h`）MUST 位于 Fortran 胶水目录 `cxx/fortran`。`.h` MUST 一律按 Fortran 头文件对待：C++ 头文件只用 `.hpp`。snake_case 的要求不适用于 `cxx/fortran` 下的文件。格式、复杂度、重复代码、死代码、静态分析这五条 C++ 守卫 MUST NOT 把 `cxx/fortran` 下的 `.h` 文件当作 C++ 处理。本要求只管位置：`cxx/fortran` 里允许哪些文件由 `hybrid-build` 规格的“Fortran 胶水不得覆盖内核源文件”决定，那里只允许 `.F` 与 `.h`，所以 `.F90` 文件在 fork 自有的目录里没有可放的位置。
 
 上游目录（`constraints.yaml` 的 `code_canonicality.upstream_owned_roots`）下的文件不受本要求约束。违反时提交 MUST 被阻止，报错 MUST 指出该文件和约定的位置。
 
@@ -145,6 +145,10 @@ fork 自有的 Fortran 源文件（扩展名 `.F`、`.F90`，不分大小写）�
 #### Scenario: Fortran 胶水在约定的位置
 - **WHEN** 暂存 `cxx/fortran/foo.F` 或 `cxx/fortran/foo.h`
 - **THEN** 本检查通过
+
+#### Scenario: Fortran 头文件不被 C++ 守卫处理
+- **WHEN** `cxx/fortran/foo.h` 是固定格式的 Fortran 头文件
+- **THEN** 格式守卫与静态分析守卫通过，`make fmt` 不改动这个文件
 
 #### Scenario: 上游目录下的 Fortran 文件
 - **WHEN** 一次上游同步在 `pkg/` 下带来新的 Fortran 源文件

@@ -74,13 +74,17 @@
 
 判定器 MUST 把启动命令的标准输出重定向到 `output.txt`、标准错误重定向到 `stderr.txt`，四种运行方式相同。一次运行是否正常结束 MUST 按运行方式判定，正常结束消息是 `PROGRAM MAIN: Execution ended Normally`：
 
-- 单进程、多线程：`output.txt` 里有正常结束消息。
+- 单进程、多线程：可执行文件的退出状态为 0，且 `output.txt` 里有正常结束消息。
 - MPI：`mpirun` 的退出状态为 0，且进程数为 N 时 `STDOUT.0000` 到 `STDOUT.<N-1>` 每个文件都存在并有正常结束消息。
 - 耦合：`mpirun` 的退出状态为 0，且海洋、大气两个组件各自满足 MPI 的判据。耦合器没有正常结束消息，判定器 MUST NOT 要求它有；这两条同时成立即视为耦合器正常结束。
 
 #### Scenario: 单进程正常结束
-- **WHEN** 单进程或多线程运行的 `output.txt` 里有正常结束消息
+- **WHEN** 单进程或多线程运行的可执行文件退出状态为 0，`output.txt` 里有正常结束消息
 - **THEN** 这次运行算正常结束
+
+#### Scenario: 单进程的可执行文件返回非零
+- **WHEN** 单进程或多线程运行的可执行文件退出状态不为 0
+- **THEN** 这次运行不算正常结束，即使 `output.txt` 里有正常结束消息；发生在候选侧结论为 `FAIL`，发生在参考侧结论为 `ERROR`
 
 #### Scenario: MPI 下某一进程异常结束
 - **WHEN** MPI 运行有 4 个进程，`STDOUT.0000` 有正常结束消息，而 `STDOUT.0002` 没有或不存在
@@ -102,7 +106,7 @@
 
 判定器 MUST 支持单进程、MPI、多线程三种运行方式，构建选项、构建期文件和启动命令 MUST 与 `verification/testreport` 对同一实验的做法一致。对不适用的组合，结论 MUST 为 `ERROR`，MUST NOT 跳过后报告 `PASS`。
 
-MPI 运行方式下，`code/` 下每个 `<名字>_mpi` MUST 在构建时取代 `<名字>`；该对拍项第一输入目录（主输入集为 `input`，备用输入集为它自己的目录）里每个 `<名字>.mpi` MUST 在运行目录里充当 `<名字>`，优先于两个输入集里的同名文件。只有第一输入目录里的 `.mpi` 文件参与。这两条替换 MUST NOT 在其它运行方式下发生。纯 Fortran 构建与构建配方 MUST 通过同一组 genmake2 选项得到编译期的替换。
+MPI 运行方式下，`code/` 下每个 `<名字>_mpi` MUST 在构建时取代 `<名字>`；该对拍项第一输入目录（主输入集为 `input`，备用输入集为它自己的目录）里每个 `<名字>.mpi` MUST 在运行目录里充当 `<名字>`，优先于两个输入集里的同名文件。只有第一输入目录里的 `.mpi` 文件参与。这两条替换 MUST NOT 在其它运行方式下发生。多线程运行方式下，充当 `eedata` 的 `eedata.mth` MUST 取自该对拍项的第一输入目录；第一输入目录里没有时这个组合不适用，主输入集的 `eedata.mth` MUST NOT 用来补备用输入集。纯 Fortran 构建与构建配方 MUST 通过同一组 genmake2 选项得到编译期的替换。
 
 #### Scenario: MPI 运行方式
 - **WHEN** 指定 `RUNMODE=mpi`，且实验有 `code/SIZE.h_mpi`
@@ -125,11 +129,15 @@ MPI 运行方式下，`code/` 下每个 `<名字>_mpi` MUST 在构建时取代 `
 - **THEN** 构建使用 `code/CPP_EEOPTIONS.h`，运行使用输入集里的 `data.exch2`
 
 #### Scenario: 多线程运行方式
-- **WHEN** 指定 `RUNMODE=mth`，且输入集或主输入集有 `eedata.mth`
-- **THEN** 以 genmake2 的 `-omp` 选项构建，`eedata.mth` 充当 `eedata`，线程数取其中的 `nTx*nTy`
+- **WHEN** 指定 `RUNMODE=mth`，且该对拍项的第一输入目录里有 `eedata.mth`
+- **THEN** 以 genmake2 的 `-omp` 选项构建，这个 `eedata.mth` 充当 `eedata`，线程数取其中的 `nTx*nTy`
+
+#### Scenario: 备用输入集自己没有 `eedata.mth`
+- **WHEN** 对一个备用输入集指定 `RUNMODE=mth`，而 `eedata.mth` 只在主输入集里有
+- **THEN** 结论为 `ERROR`，退出码为 2，说明缺少哪个文件，不构建也不运行
 
 #### Scenario: 实验不适用所指定的运行方式
-- **WHEN** 指定 `RUNMODE=mpi` 而实验没有 `code/SIZE.h_mpi`，或指定 `RUNMODE=mth` 而找不到 `eedata.mth`
+- **WHEN** 指定 `RUNMODE=mpi` 而实验没有 `code/SIZE.h_mpi`，或指定 `RUNMODE=mth` 而第一输入目录里没有 `eedata.mth`
 - **THEN** 结论为 `ERROR`，退出码为 2，说明缺少哪个文件，不构建也不运行
 
 #### Scenario: 进程数超过作业的核数
