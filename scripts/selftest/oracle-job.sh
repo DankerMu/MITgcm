@@ -334,6 +334,18 @@ expect_job "C4 exit 1 without a conclusion" 2 ERROR "$job_undecided" cand "stand
   stand_in_job "raise SystemExit('stand-in: stopped')"
 expect_job "C5 crash after the conclusion" 1 FAIL "candidate $job_same differs from pin $job_pin" cand "RuntimeError" \
   stand_in_job "print('stand-in: a warning\n$job_headline (1 differences):', flush=True); raise RuntimeError"
+# Each of these misses one condition of the verdict: the exit status for a real text
+# (C6, C7), the last line (C8), the monitor line count (C9).
+job_text="compare: 1 monitor lines and 2 state files identical."
+expect_job "C6 identical, but exit 1" 2 ERROR "$job_undecided" cand "$job_text" \
+  stand_in_job "print('$job_text'); raise SystemExit(1)"
+expect_job "C7 differences, but exit 0" 2 ERROR "$job_undecided" cand "$job_headline (1 differences):" \
+  stand_in_job "print('$job_headline (1 differences):')"
+expect_job "C8 identical, but not in the last line" 2 ERROR "$job_undecided" cand "$job_text
+stand-in: one more line" stand_in_job "print('$job_text\nstand-in: one more line')"
+job_text="compare: no monitor lines and 2 state files identical."
+expect_job "C9 identical without a monitor line count" 2 ERROR "$job_undecided" cand "$job_text" \
+  stand_in_job "print('$job_text')"
 expect_job "J6 candidate does not build" 1 FAIL "the candidate build or run failed" cand \
   "build failed in
 stub make: broken.F does not compile" run_job compare "$job_broken"
