@@ -578,6 +578,9 @@ expect_oracle "private names: recorded names without settings" 1 "$title
 unstage
 rm -f .hpc.names
 
+# ── Oracle job on stub tools ───────────────────────────────────
+. "$repo_root/scripts/selftest/oracle-job.sh" || { echo "FATAL: the oracle job cases did not run" >&2; exit 1; }
+
 # ── 18. Every violation is gone again ──────────────────────────
 expect_accept "all guards (clean tree after the violations were removed)" make -s check
 

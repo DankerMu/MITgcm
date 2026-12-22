@@ -62,7 +62,7 @@ pkg/           78 Fortran packages, retained as kernels                         
 verification/  65 experiment directories, 55 forward: code/, input/, results/; testreport   (frozen)
 tools/         genmake2, build_options/ optfiles (upstream)
 cxx/           the C++ framework; not created yet, every L3 gate applies to it
-scripts/       guards/ (static gates), oracle/ (cluster compare), test-guardrails.sh
+scripts/       guards/ (static gates), oracle/ (cluster compare), test-guardrails.sh, selftest/ (its cases kept outside the main script)
 migration/     FEASIBILITY.md (gate G0, approved 2026-12-22) and the source census behind it (`make census`)
 .git-hooks/    pre-commit, commit-msg, check-naming.sh
 openspec/      glossary.md
