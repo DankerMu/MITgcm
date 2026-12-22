@@ -15,7 +15,8 @@ GUARDS := scripts/guards
 PIN = $(shell python3 $(GUARDS)/constraint.py refactor_contract.oracle.pin)
 GITLEAKS := gitleaks git --no-banner --no-color --redact
 
-.PHONY: setup check precommit lint anti-drift naming naming-staged frozen baseline \
+.PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
+	private-names-staged frozen baseline \
 	size complexity duplicate-code dead-code static fmt fmt-check secrets secrets-staged \
 	test-guardrails oracle-ref compare compare-result census
 
@@ -36,11 +37,11 @@ setup:
 	@echo "setup: done."
 
 # ── Static guards (local and CI) ───────────────────────────────
-check: naming frozen baseline lint anti-drift static fmt-check secrets
+check: naming private-names frozen baseline lint anti-drift static fmt-check secrets
 	@echo "check: all static guards passed."
 
 # Fast subset run by .git-hooks/pre-commit.
-precommit: naming-staged frozen size dead-code secrets-staged
+precommit: naming-staged private-names-staged frozen size dead-code secrets-staged
 
 lint: size complexity
 
@@ -51,6 +52,12 @@ naming:
 
 naming-staged:
 	@bash .git-hooks/check-naming.sh
+
+private-names:
+	@bash $(GUARDS)/check-private-names.sh --since-pin
+
+private-names-staged:
+	@bash $(GUARDS)/check-private-names.sh
 
 frozen:
 	@bash $(GUARDS)/check-frozen.sh
