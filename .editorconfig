@@ -1,0 +1,18 @@
+# Fork-owned files only. Upstream Fortran is fixed-form: column positions and
+# tabs are significant there, so no section below may match model/, eesupp/,
+# pkg/ or the other upstream trees.
+root = true
+
+[{cxx/**,scripts/**,.git-hooks/**,.github/workflows/ci.yml}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[scripts/**.py]
+indent_size = 4
+
+[/Makefile]
+indent_style = tab

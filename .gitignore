@@ -116,3 +116,10 @@ core
 /verification/*/tr_run.*
 
 /tools/TAP_support/ADFirstAidKit/*.gch
+
+# my-agents installed projections (stellarlink + agentic-issue-delivery packs, Claude only);
+# reinstall with `npx my-agents install pack <name> --scope project --platform claude`.
+/.claude/
+
+# Verification-cluster connection settings (host, user, paths); see .hpc.env.example.
+/.hpc.env

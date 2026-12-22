@@ -1,0 +1,112 @@
+# Makefile — the single command entry point of this fork's control plane.
+# Model builds are NOT here: genmake2 generates a per-experiment Makefile inside
+# verification/<experiment>/build, on the verification cluster (see AGENTS.md).
+# Every guard reads its thresholds from constraints.yaml.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := check
+
+# Experiment and commit for the oracle targets; empty EXP means the smoke
+# experiment named in constraints.yaml refactor_contract.oracle.smoke_experiment.
+EXP ?=
+REV ?= HEAD
+
+GUARDS := scripts/guards
+PIN = $(shell python3 $(GUARDS)/constraint.py refactor_contract.oracle.pin)
+GITLEAKS := gitleaks git --no-banner --no-color --redact
+
+.PHONY: setup check precommit lint anti-drift naming naming-staged frozen baseline \
+	size complexity duplicate-code dead-code static fmt fmt-check secrets secrets-staged \
+	test-guardrails oracle-ref compare compare-result census
+
+# ── Setup ──────────────────────────────────────────────────────
+# Activates the hooks, closes the push path to upstream, points gh at the fork,
+# and fails when a tool a guard needs is missing.
+setup:
+	git config core.hooksPath .git-hooks
+	@if git remote get-url upstream >/dev/null 2>&1; then \
+		git remote set-url --push upstream DISABLED && echo "setup: push to upstream disabled"; fi
+	@if command -v gh >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1; then \
+		gh repo set-default "$$(git remote get-url origin)" && echo "setup: gh default repository is origin"; \
+	else echo "setup: gh or origin missing — gh default repository not set"; fi
+	@missing=0; for tool in python3 uvx cppcheck gitleaks; do \
+		command -v $$tool >/dev/null 2>&1 || { echo "setup: missing tool \"$$tool\""; missing=1; }; done; \
+		[ $$missing -eq 0 ] || { echo "setup: install the missing tools (uv: https://docs.astral.sh/uv/, brew install cppcheck gitleaks)"; exit 1; }
+	@[ -f .hpc.env ] || echo "setup: copy .hpc.env.example to .hpc.env to enable make oracle-ref / make compare"
+	@echo "setup: done."
+
+# ── Static guards (local and CI) ───────────────────────────────
+check: naming frozen baseline lint anti-drift static fmt-check secrets
+	@echo "check: all static guards passed."
+
+# Fast subset run by .git-hooks/pre-commit.
+precommit: naming-staged frozen size dead-code secrets-staged
+
+lint: size complexity
+
+anti-drift: duplicate-code dead-code
+
+naming:
+	@bash .git-hooks/check-naming.sh --since-pin
+
+naming-staged:
+	@bash .git-hooks/check-naming.sh
+
+frozen:
+	@bash $(GUARDS)/check-frozen.sh
+
+baseline:
+	@bash $(GUARDS)/check-baseline.sh
+
+size:
+	@bash $(GUARDS)/check-size.sh
+
+complexity:
+	@bash $(GUARDS)/check-complexity.sh
+
+duplicate-code:
+	@bash $(GUARDS)/check-duplicates.sh
+
+dead-code:
+	@bash $(GUARDS)/check-dead-code.sh
+
+static:
+	@bash $(GUARDS)/check-static.sh
+
+fmt:
+	@bash $(GUARDS)/check-format.sh --fix
+
+fmt-check:
+	@bash $(GUARDS)/check-format.sh
+
+# Commits made since the oracle pin, then tracked changes not yet committed.
+secrets:
+	@command -v gitleaks >/dev/null 2>&1 || { echo "secrets: required tool \"gitleaks\" not found — brew install gitleaks" >&2; exit 2; }
+	@$(GITLEAKS) --log-opts="$(PIN)..HEAD" .
+	@$(GITLEAKS) --pre-commit .
+	@$(GITLEAKS) --pre-commit --staged .
+	@echo "secrets: commits since the oracle pin and uncommitted changes scanned, no leaks."
+
+secrets-staged:
+	@command -v gitleaks >/dev/null 2>&1 || { echo "secrets: required tool \"gitleaks\" not found — brew install gitleaks" >&2; exit 2; }
+	@$(GITLEAKS) --pre-commit --staged .
+	@echo "secrets: staged changes scanned, no leaks."
+
+# ── Guard self-proof ───────────────────────────────────────────
+test-guardrails:
+	@bash scripts/test-guardrails.sh
+
+# ── Oracle (runs on the verification cluster) ──────────────────
+oracle-ref:
+	@bash scripts/oracle/hpc.sh ref $(EXP)
+
+compare:
+	@bash scripts/oracle/hpc.sh compare "$(EXP)" "$(REV)"
+
+compare-result:
+	@bash scripts/oracle/hpc.sh result "$(EXP)" "$(REV)"
+
+# ── Migration ──────────────────────────────────────────────────
+# The source census behind migration/FEASIBILITY.md: every count it cites.
+census:
+	@python3 migration/census.py

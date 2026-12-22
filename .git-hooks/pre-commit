@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# .git-hooks/pre-commit — runs the fast block-level guards before every commit.
+# Active once `make setup` has set core.hooksPath to .git-hooks.
+set -eu
+exec make -s -C "$(git rev-parse --show-toplevel)" precommit
