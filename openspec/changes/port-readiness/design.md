@@ -155,7 +155,7 @@
 |---|---|---|---|---|
 | 单进程 | 无 | 无 | 直接执行 | 全部 |
 | MPI | `-mpi` | `code/` 下每个 `<名字>_mpi` 取代 `<名字>`：`SIZE.h_mpi` 作为 `SIZE.h`，`CPP_EEOPTIONS.h_mpi` 作为 `CPP_EEOPTIONS.h` | 第一输入目录里每个 `<名字>.mpi` 作为 `<名字>`；`mpirun -np N`，N 取 `SIZE.h_mpi` 的 `nPx*nPy` | 有 `code/SIZE.h_mpi` |
-| 多线程 | `-omp` | 无 | 第一输入目录里的 `eedata.mth` 作为 `eedata`，`OMP_NUM_THREADS` 取其 `nTx*nTy` | 第一输入目录里有 `eedata.mth` |
+| 多线程 | `-omp` | 无 | 第一输入目录里的 `eedata.mth` 作为 `eedata`，`OMP_NUM_THREADS` 取其 `nTx*nTy` | `input/` 和第一输入目录里都有 `eedata.mth` |
 | 耦合 | 三个构建目录各自的 `genmake_local` 加 `-mpi` | 无 | 一条 `mpirun` 启动耦合器、海洋、大气各一个进程 | 仅 `cpl_aim+ocn` |
 
 每个作业 8 核。进程数超过 8 的实验用 `mpirun --oversubscribe`：这只影响速度。对不适用的组合，结论是 `ERROR`，不是跳过后的 `PASS`。
@@ -165,7 +165,7 @@ MPI 的两条替换规则与 testreport 相同，只在 MPI 运行方式下生�
 - **编译期**：`code/` 下每个 `<名字>_mpi` 盖过 `code/` 里的同名文件。判定器在检出里生成一个 mods 目录，把这些文件以 `<名字>` 为名链接进去，在 `-mods` 里排在 `../code` 之前（genmake2 对同名文件取先列出的目录）。testreport 的做法是在 genmake2 与 `make depend` 之间往构建目录里放链接，效果相同；但构建配方（D14）一条命令做完这两步，中间插不进去。走 mods 目录，纯 Fortran 构建和构建配方拿到的是同一组选项。
 - **运行期**：`<名字>.mpi` 只看该对拍项的第一输入目录（主输入集是 `input`，备用输入集是它自己的目录），在链接普通输入文件之前以 `<名字>` 的名字链接，因此盖过两个输入集里的同名文件。备用输入集自己没有某个 `.mpi` 文件时，主输入集里的那个不参与替换。
 
-多线程的 `eedata.mth` 同样只看第一输入目录。testreport 在多线程下只运行自己有 `eedata.mth` 的备用输入集（`verification/testreport:1693-1705`），不拿主输入集的补。今天两种取法得到的对拍项相同：自己没有 `eedata.mth` 的备用输入集只有 `vermix` 的 6 个，而 `vermix` 的主输入集也没有。
+多线程的 `eedata.mth` 同样只看第一输入目录，并且实验的 `input/eedata.mth` 必须存在。testreport 在多线程下先跳过没有 `input/eedata.mth` 的实验（`verification/testreport:1628`），再只运行自己有 `eedata.mth` 的备用输入集（`:1693-1705`），不拿主输入集的补。今天这几种取法得到的对拍项相同：自己没有 `eedata.mth` 的备用输入集只有 `vermix` 的 6 个，而 `vermix` 的主输入集也没有；没有哪个备用输入集自己有而主输入集没有。
 
 **标准输出的位置。** 四种运行方式下，判定器都把启动命令的标准输出重定向到 `output.txt`、标准错误重定向到 `stderr.txt`。MPI 构建的模型进程不写标准输出，而是各写各的 `STDOUT.NNNN`，所以“运行是否正常结束”和“参考有没有监视统计量”（D10）看哪个文件，按运行方式定：
 
@@ -283,7 +283,7 @@ genmake2 的输出里出现“某个包被关闭”的警告时，构建判为�
 每种运行方式四类证据：
 
 1. 参考构建重跑一致（D12）。
-2. 已知良好：骨架候选通过。
+2. 已知良好：骨架候选通过。单进程的这一份取自备用输入集与 NetCDF 输入集两项对拍，它们以单进程运行（任务 22.1）。
 3. 已知错误：一个有语义差异的候选被判 `FAIL`。
 4. 恢复：回到已知良好的提交后再次通过。
 
