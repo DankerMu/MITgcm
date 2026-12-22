@@ -514,6 +514,8 @@ expect_oracle "private names: next to punctuation, a path after -I" 1 "$title
   notes/ends.txt:1
   notes/ends.txt:2
   notes/ends.txt:3" bash $guard
+# leaks does not know this short name; $out is the output of the case above.
+expect_accept "private names: the short node name is not in that output" test "${out#*c3f1}" = "$out"
 unstage
 
 stage notes/qn07/clean.txt "a clean line"
@@ -545,17 +547,36 @@ expect_reject "private names, since pin (make)" "$title" make -s private-names
 expect_reject "private names, since pin (make check)" "$title" make -s check
 rm -rf notes && git reset --quiet --hard HEAD^
 
+# Mostly unchanged, so git would report a rename instead of an added file.
+moved="scripts/oracle/moved.sh"
+git mv $pinned $moved && echo "# on qn07" >> $moved && git add $moved
+expect_oracle "private names: renamed file, staged" 1 "$title
+  $moved:$added_at" bash $guard
+git commit --quiet -m "chore: rename a file the pin has and name a node in it"
+expect_oracle "private names: renamed file, since pin" 1 "$title
+  $moved:$added_at" bash $guard --since-pin
+git reset --quiet --hard HEAD^
+
 git worktree add --quiet --detach "$tmp/linked"
 cd "$tmp/linked" || exit 1
 stage notes/run.txt "on qn07"
 expect_oracle "private names: linked worktree uses the main one's names" 1 "$title
   notes/run.txt:1" bash $guard
+mv "$fx/.hpc.names" "$tmp/names-aside"
+expect_oracle "private names: linked worktree, main one has settings only" 2 \
+  "${unknown/this working tree/the main working tree}" bash $guard
+mv "$tmp/names-aside" "$fx/.hpc.names"
 cp "$fx/.hpc.env" .
 expect_oracle "private names: linked worktree with its own settings only" 2 "$unknown" bash $guard
 cd "$fx" || exit 1
 git worktree remove --force "$tmp/linked"
 expect_accept "private names, since pin (clean tree)" make -s private-names
-rm -f .hpc.env .hpc.names
+rm -f .hpc.env
+stage notes/run.txt "a clean line" "on qn07"
+expect_oracle "private names: recorded names without settings" 1 "$title
+  notes/run.txt:2" bash $guard
+unstage
+rm -f .hpc.names
 
 # ── 18. Every violation is gone again ──────────────────────────
 expect_accept "all guards (clean tree after the violations were removed)" make -s check
