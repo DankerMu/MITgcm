@@ -277,6 +277,8 @@ expect_reject "oracle driver passes local validation, stops at the unreachable h
 #   STUB_NODES   what sinfo lists; empty: sinfo fails
 #   STUB_SBATCH  exit status of sbatch; STUB_REJECT=1: without a job number
 #   STUB_VERDICT the status the job records
+#   STUB_WATCH   file that must show the job number while the job still runs;
+#                if it does not within 5 seconds, the job records ERROR
 stub="$tmp/stub"
 mkdir -p "$stub" "$tmp/lustre" && ln -s "$tmp/lustre" "$tmp/scratch" # so the physical path differs
 cat > "$stub/ssh" <<'STUB'
@@ -294,13 +296,30 @@ case "${0##*/}" in
     case "$*" in ${STUB_DROP:-none}) exit 255 ;; esac
     cd / && USER=zoltan exec bash -c "$*"
     ;;
-  hostname) [ "${1:-}" = -f ] && echo login7.quartz.example || echo login7 ;;
+  hostname)
+    case "${1:-}" in
+      -f) echo login7.quartz.example ;;
+      -s) echo login7 ;;
+      *) echo login7.internal ;;
+    esac
+    ;;
   id) echo zoltan ;;
   sinfo) [ -n "${STUB_NODES-qn07 qn070 r-user qn07}" ] && printf '%s\n' ${STUB_NODES-qn07 qn070 r-user qn07} ;;
   sbatch)
     echo "Account proj-9 of zoltan: 1200 core-hours left on quartz"
     echo "sbatch: zoltan@login7 submits to quartz" >&2
     [ -n "${STUB_REJECT:-}" ] || echo "Submitted batch job 4711 on cluster quartz"
+    if [ -n "${STUB_WATCH:-}" ]; then
+      tries=0
+      until grep -q "batch job 4711" "$STUB_WATCH"; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 25 ]; then
+          STUB_VERDICT=ERROR
+          break
+        fi
+        sleep 0.2
+      done
+    fi
     for arg in "$@"; do
       case "$arg" in --output=*) log="${arg#--output=}" ;; esac
     done
@@ -308,6 +327,7 @@ case "${0##*/}" in
     {
       echo "from hidden-alias, gate.quartz.example, login7.quartz.example and login7"
       echo "on qn070, qn07 and r-user as zoltan (zoltan-gw)"
+      echo "full names qn07.quartz.example, r-user.quartz.example and login7.internal"
       echo "in $dir/src and $(cd "$dir" && pwd -P)/state"
       printf 'not UTF-8: \377\n'
     } > "$log"
@@ -360,6 +380,7 @@ expect_oracle() {
 hpc="scripts/oracle/hpc.sh"
 job_log="from <cluster-host>, <cluster-host>, <cluster-host> and <cluster-host>
 on <cluster-node>, <cluster-node> and <cluster-node> as <cluster-user> (<cluster-user>)
+full names <cluster-node>, <cluster-node> and <cluster-host>
 in <cluster-dir>/src and <cluster-dir>/state"
 detail="ran in <cluster-dir> on <cluster-node>"
 
@@ -375,35 +396,42 @@ oracle: PASS — $detail" bash $hpc compare exp1
 
 {
   printf '%s\n' "alias hidden-alias" "dir $tmp/scratch/zoltan/oracle" "dir $(cd "$tmp/lustre" && pwd -P)/zoltan/oracle"
-  printf '%s\n' "host gate.quartz.example" "host login7" "host login7.quartz.example"
+  printf '%s\n' "host gate.quartz.example" "host login7" "host login7.internal" "host login7.quartz.example"
   printf '%s\n' "node qn07" "node qn070" "node r-user" "user zoltan" "user zoltan-gw"
+  printf '%s\n' "node qn07.quartz.example" "node qn070.quartz.example" "node r-user.quartz.example"
 } | LC_ALL=C sort > "$tmp/names"
 expect_accept "oracle names: all five kinds recorded" diff "$tmp/names" .hpc.names
 expect_oracle "oracle output: result prints an old log redacted" 0 "$job_log
 oracle: PASS — $detail" bash $hpc result exp1
 expect_accept "oracle names: a second connection adds no line" diff "$tmp/names" .hpc.names
 expect_oracle "oracle output: old log after the nodes were renamed" 0 "$job_log" STUB_NODES=zn1 bash $hpc result exp1
-echo "node zn1" | LC_ALL=C sort - "$tmp/names" > "$tmp/names-union"
+printf '%s\n' "node zn1" "node zn1.quartz.example" | LC_ALL=C sort - "$tmp/names" > "$tmp/names-union"
 expect_accept "oracle names: old and new nodes are kept" diff "$tmp/names-union" .hpc.names
 expect_accept "oracle names: ignored by git" git check-ignore .hpc.names
 expect_accept "oracle names: temporary file ignored by git" git check-ignore .hpc.names.Ab12Cd
 expect_oracle "oracle output: ref mode, nothing leaks under bash -x" 0 "oracle: PASS — $detail" bash -x $hpc ref exp1
 
 # The reverse of the cases above: a python3 that copies its input in place of the
-# redactor (the only `python3 -c`) must make the same check find names.
+# redactor (the only `python3 -c`) must make the same check find names. Only a raw
+# line of the job log counts: a crash that prints a fixture path proves nothing.
 mkdir "$tmp/unredacted"
 printf '#!/bin/sh\n[ "$1" = -c ] && exec cat\nexec "%s" "$@"\n' "$(command -v python3)" > "$tmp/unredacted/python3"
 chmod +x "$tmp/unredacted/python3"
 expect_accept "oracle output: the leak check fires without the redaction" \
-  leaks "$(on_stub PATH="$tmp/unredacted:$stub:$PATH" bash $hpc compare exp1)"
+  leaks "$(on_stub PATH="$tmp/unredacted:$stub:$PATH" bash $hpc compare exp1 |
+    LC_ALL=C grep -axF "on qn070, qn07 and r-user as zoltan (zoltan-gw)")"
 
 expect_oracle "oracle output: FAIL keeps exit 1" 1 "Submitted batch job 4711
 oracle: FAIL — $detail" STUB_VERDICT=FAIL STUB_SBATCH=1 bash $hpc compare exp1
 expect_oracle "oracle output: ERROR keeps exit 2" 2 "Submitted batch job 4711
 oracle: ERROR — $detail" STUB_VERDICT=ERROR STUB_SBATCH=2 bash $hpc compare exp1
 expect_oracle "oracle output: connection lost after the job was accepted" 2 \
-  "oracle: the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'" \
+  "Submitted batch job 4711
+oracle: the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'" \
   STUB_SBATCH=255 bash $hpc compare exp1
+# tee shows the stub what has been printed so far.
+expect_oracle "oracle output: job number printed while the job runs" 0 "Submitted batch job 4711
+oracle: PASS — $detail" STUB_WATCH="$tmp/so-far" bash -o pipefail -c "bash $hpc compare exp1 | tee '$tmp/so-far'"
 expect_oracle "oracle output: rejected submission" 2 "oracle: submission failed (exit status 1)" \
   STUB_REJECT=1 STUB_SBATCH=1 bash $hpc compare exp1
 expect_oracle "oracle output: git push fails" 2 \
@@ -411,9 +439,12 @@ expect_oracle "oracle output: git push fails" 2 \
 expect_oracle "oracle output: connection lost before the verdict is read" 2 \
   "oracle: the SSH connection failed while reading the verdict; re-check with 'make compare-result'" \
   STUB_DROP='*/verdict*' bash $hpc result exp1
-echo "MITGCM_HPC_PARTITION=batch zoltan" >> .hpc.env
-expect_oracle "oracle output: broken .hpc.env is not quoted" 2 \
-  "oracle: .hpc.env does not load cleanly (exit status 127)" bash $hpc result exp1
+echo '[ -n "" ] && MITGCM_HPC_CPUS=1' >> .hpc.env
+expect_oracle "oracle output: valid .hpc.env whose last command returns non-zero" 0 \
+  "oracle: PASS — $detail" bash $hpc result exp1
+printf '%s\n' "MITGCM_HPC_PARTITION=batch zoltan" "MITGCM_HPC_TIME=60" >> .hpc.env
+expect_oracle "oracle output: broken line inside .hpc.env, not quoted" 2 \
+  "oracle: .hpc.env does not load cleanly" bash $hpc result exp1
 rm -f .hpc.env .hpc.names
 
 # ── 17. Every violation is gone again ──────────────────────────

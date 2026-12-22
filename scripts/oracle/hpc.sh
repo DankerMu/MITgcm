@@ -20,10 +20,12 @@
 # value running to the end of the line, sorted (LC_ALL=C), no duplicates. It is
 # the union of every connection so far, since old job logs hold old names. Kinds:
 #   alias  MITGCM_HPC_HOST as written in .hpc.env
-#   host   login node: HostName from `ssh -G`, `hostname`, `hostname -f`
+#   host   login node: HostName from `ssh -G`, `hostname`, `hostname -s`, `hostname -f`
 #   user   login user: `id -un`, User from `ssh -G`
 #   dir    work directory: as expanded by the cluster's shell, and `pwd -P`
-#   node   every node `sinfo` lists
+#   node   every node `sinfo` lists, and the same with the domain of the login
+#          node's `hostname -f`, if it has one; never the domain alone, since a
+#          suffix such as `.local` would match unrelated text
 #
 # exit 0  PASS    exit 1  FAIL    exit 2  the job could not be run or read
 set +x # under `bash -x` the trace would print every name
@@ -48,9 +50,11 @@ case "$mode" in
 esac
 
 if [ -f "$ROOT/.hpc.env" ]; then
-  # Tried in a subshell first: bash quotes the offending line of a broken file.
+  # Tried in a subshell first: bash quotes the offending line of a broken file on
+  # stderr. The exit status is only that of the last command, so it proves nothing.
   # shellcheck disable=SC1091
-  (. "$ROOT/.hpc.env") > /dev/null 2>&1 || die ".hpc.env does not load cleanly (exit status $?)"
+  trial=$(. "$ROOT/.hpc.env" 2>&1 > /dev/null)
+  [ -z "$trial" ] || die ".hpc.env does not load cleanly"
   # shellcheck disable=SC1091
   . "$ROOT/.hpc.env" > /dev/null 2>&1
 fi
@@ -129,8 +133,9 @@ $(ssh -G "$host" 2> /dev/null | sed -n 's/^hostname /host /p; /^user /p')"
 # trailing slash is dropped: the logs hold the path without it.
 remote_names=$(ssh_do "dir=\$(echo $dir_template | sed 's:\\(.\\)/*\$:\\1:'); echo \"dir \$dir\"
   phys=\$(cd \"\$dir\" && pwd -P) && echo \"dir \$phys\"
-  echo \"host \$(hostname)\"; echo \"host \$(hostname -f)\"; echo \"user \$(id -un)\"
-  nodes=\$(sinfo -h -N -o %N) && printf '%s\\n' \"\$nodes\" | sed 's/^/node /'")
+  echo \"host \$(hostname)\"; echo \"host \$(hostname -s)\"; echo \"user \$(id -un)\"
+  full=\$(hostname -f); echo \"host \$full\"; domain=\$(echo \"\$full\" | sed 's/^[^.]*//')
+  nodes=\$(sinfo -h -N -o %N) && printf '%s\\n' \"\$nodes\" | sed -n \"s/..*/node &/p; s/..*/&\$domain/p\"")
 rc=$?
 [ "$rc" -ne 255 ] || die "cannot reach the cluster host over SSH (exit status 255)"
 # has_name LINES KIND — LINES hold a non-empty value of KIND.
@@ -218,13 +223,14 @@ echo "oracle: submitting $mode for $exp at ${sha:0:9} (pin ${pin:0:9}) and waiti
 # Submitted from the work directory: the site only accepts jobs whose working
 # directory is on the scratch file system. sbatch --wait returns the job's exit,
 # so only a missing job-number line means the submission itself was rejected.
-submitted=$(ssh_do "cd '$remote_dir' && rm -f '$jobdir/verdict' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags'")
-rc=$?
-if [ "$rc" -eq 255 ]; then
+# That line is streamed: it must reach the user even if the connection drops.
+# -a: a banner that is not UTF-8 must not make grep treat the output as binary.
+ssh_do "cd '$remote_dir' && rm -f '$jobdir/verdict' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags'" |
+  LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
+statuses=("${PIPESTATUS[@]}")
+if [ "${statuses[0]}" -eq 255 ]; then
   die "the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'"
 fi
-job_line=$(printf '%s\n' "$submitted" | grep -oE '^Submitted batch job [0-9]+' | sed -n 1p)
-[ -n "$job_line" ] || die "submission failed (exit status $rc)"
-echo "$job_line"
+[ "${statuses[1]}" -eq 0 ] || die "submission failed (exit status ${statuses[0]})"
 print_log cat
 finish
