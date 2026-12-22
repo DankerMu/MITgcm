@@ -77,9 +77,20 @@ echo "1.25" > "$job_exp/input/data"
 for dir in build run; do printf '*\n!.gitignore\n' > "$job_exp/$dir/.gitignore"; done
 echo "FFLAGS=-O2" > "$job_source/tools/build_options/fixture_a"
 echo "FFLAGS=-O3" > "$job_source/tools/build_options/fixture_b"
+# Like the real one, the fake genmake2 rejects an argument that is not an option,
+# also an empty one. Its Makefile records the options it was called with.
 cat > "$job_source/tools/genmake2" <<'FAKE'
 #!/bin/sh
-[ "$1" = -mods=../code ] && [ -f "${2#-of=}" ] && echo "options: $*" > Makefile
+[ "$1" = -mods=../code ] && [ -f "${2#-of=}" ] || exit 1
+options="$*"
+shift 2
+for option in "$@"; do
+  case "$option" in
+    -*) ;;
+    *) echo "Error: unrecognized argument: $option"; exit 1 ;;
+  esac
+done
+echo "options: $options" > Makefile
 FAKE
 chmod +x "$job_source/tools/genmake2"
 job_git init --quiet .
@@ -202,6 +213,18 @@ job_flags="-ieee"
 expect_job "J3 other genmake2 options, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
 job_optfile=fixture_b
 expect_job "J3 other optfile, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
+job_ref_exp="$job_dir/src/ref-$job_pin/verification/exp1"
+expect_accept "job: J3 genmake2 got the optfile and the extra options" grep -qxF -- \
+  "options: -mods=../code -of=../../../tools/build_options/fixture_b -ieee" "$job_ref_exp/build/Makefile"
+rm "$job_ref_exp/run/output.txt"
+expect_job "J2 same fingerprint but no reference output, rebuilt" 0 PASS "$job_ready" ref "$job_built" \
+  run_job ref "$job_pin"
+# The word without a dash changes the fingerprint and makes genmake2 fail, so
+# make is never reached and no build is counted.
+expect_job "J7 rebuild of a cached reference fails" 2 ERROR "the reference build or run failed" "" \
+  "build failed in
+unrecognized argument: ieee" submit_job "$job_dir" exp1 "$job_pin" "$job_pin" fixture_b 2 ref ieee
+expect_accept "job: J7 the old fingerprint is gone" test ! -e "$job_dir/state/exp1/ref-$job_pin.env"
 
 # ── Candidates ─────────────────────────────────────────────────
 fresh_job compare
