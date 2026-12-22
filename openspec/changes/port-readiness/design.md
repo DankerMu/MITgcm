@@ -58,7 +58,7 @@
 
 - genmake2 每次运行都在源码树内重新生成模板文件（`eesupp/src` 在 `tools/genmake2:2363`，`pkg/mnc` 在 `:2555`，后者先 `testclean` 再生成）。两个构建共用一份检出就会互相删文件。
 - genmake2 的关包警告只打印到标准输出（`tools/genmake2:2525-2548`）。它自己的日志文件 `genmake.log` 在启动时先删掉再重写（`:1523-1525`），里面没有这段警告。`scripts/oracle/job.sh` 今天把 genmake2 的标准输出也重定向到 `genmake.log`：文件刚打开就被 genmake2 删掉，重定向进去的内容留不下来。testreport 用的是另一个名字 `genmake.tr_log`（`verification/testreport:436`）。
-- 模板展开出的文件不受版本控制：`eesupp/src` 有 30 个模板，`pkg/exch2` 25 个，`pkg/mnc` 和 `pkg/regrid` 各 1 个；展开出的名字由各目录自己的 `Makefile` 决定。`eesupp/src` 展开后的 178 个 Fortran 源文件里有 24 个在求导清单里（`make census`）。
+- 模板展开出的文件不受版本控制：`eesupp/src` 有 30 个模板，`pkg/exch2` 25 个，`pkg/mnc` 和 `pkg/regrid` 各 1 个；展开出的名字由各目录自己的 `Makefile` 决定。`eesupp/src` 的 30 个模板按它的 `Makefile` 生成 104 个源文件，展开后共 162 个 Fortran 源文件，其中 24 个在求导清单里（`make census`）。
 - genmake2 在解析完命令行之后才 source 构建目录里的 `genmake_local`（`tools/genmake2:1753-1756`），其中对 `MODS` 的赋值会盖掉命令行的 `-mods`。范围内有 12 个受版本控制的 `genmake_local`：耦合实验的三个给 `MODS` 赋值（`MODS="../code_atm ../shared_code"` 这样的相对路径），9 个正向实验的设置编译选项。它们都在冻结路径下。
 - 一部分宏只存在于 genmake2 生成的 Makefile 的 `DEFINES` 里，不在任何头文件里：`ALLOW_USE_MPI`、`USE_OMP_THREADING`、`USE_GSL_IEEE`、`HAVE_SETRLSTK`、`HAVE_SIGREG` 等（`tools/genmake2:1985-2261`），以及 optfile 加进去的宏，例如 `HAVE_PTHREADS`（`eesupp/inc/DEF_IN_MAKEFILE.h:40`）。
 - `eesupp/inc/MAIN_PDIRECTIVES1.h` 列出五种旧厂商线程指令（`USE_SOLARIS_THREADING`、`USE_KAP_THREADING`、`USE_IRIX_THREADING`、`USE_EXEMPLAR_THREADING`、`USE_C90_THREADING`），并且无条件 `#define USE_KAP_THREADING`；KAP 的指令对其它编译器只是注释。
