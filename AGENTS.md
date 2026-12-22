@@ -228,7 +228,7 @@ Agents check this table before editing. Touching a listed path needs the owner's
 
 ### What agents may not do
 
-- Commit or push directly to `master`; force-push to any shared branch; use `--no-verify`.
+- Commit or push directly to `master`; merge a pull request (the owner merges every PR, decided 2026-12-22); force-push to any shared branch; use `--no-verify`.
 - Push to, or open PRs and issues against, the upstream MITgcm repository.
 - Add a third-party dependency without the owner's approval.
 - Edit a frozen path, the oracle pin, the allowlist or the comparator without flagging it for the owner's review.

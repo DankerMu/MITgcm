@@ -1,0 +1,127 @@
+# Spec Delta
+
+## Purpose
+
+规定 C++ 源码进入仓库前必须通过的机器检查：单元测试、覆盖率、测试配对、静态分析、命名与目录布局，以及这些检查自身怎样被证明有效。
+
+## ADDED Requirements
+
+### Requirement: 单元测试不依赖模型
+
+`make test` MUST 用所在机器的 C++17 编译器构建并运行 `cxx/test` 下的全部单元测试，MUST NOT 需要 Fortran 编译器、genmake2 或验证集群。任一断言失败时退出码 MUST 非零。测试 MUST NOT 依赖任何第三方库。
+
+#### Scenario: 全部通过
+- **WHEN** 每个测试的断言都成立
+- **THEN** 退出码为 0，摘要给出运行的测试数
+
+#### Scenario: 一个断言失败
+- **WHEN** 某个测试的一个断言不成立
+- **THEN** 退出码非零，输出指出测试名、断言所在的文件和行号
+
+#### Scenario: 还没有 C++ 源码
+- **WHEN** `cxx/src` 下没有 C++ 源文件
+- **THEN** `make test` 报告检查了 0 个文件并通过
+
+#### Scenario: 有源码但没有测试运行
+- **WHEN** `cxx/src` 下有 C++ 源文件，但没有任何测试被运行
+- **THEN** 退出码非零
+
+#### Scenario: 替换 Fortran 入口
+- **WHEN** 被测的 C++ 代码调用 Fortran 入口
+- **THEN** 测试在链接期提供同名函数来记录调用，不需要 Fortran 源码
+
+### Requirement: 覆盖率门槛
+
+`cxx/src` 下每个 C++ 源文件的行覆盖率 MUST 不低于 80%，低于时检查 MUST 失败并指出文件和数值。没有被任何测试编译到的源文件 MUST 按 0% 计。
+
+#### Scenario: 某个文件低于门槛
+- **WHEN** 某个源文件的行覆盖率是 79%
+- **THEN** 检查失败，指出该文件和 79%
+
+#### Scenario: 全部达到门槛
+- **WHEN** 每个源文件的行覆盖率都不低于 80%
+- **THEN** 检查通过
+
+#### Scenario: 没有被任何测试编译到的源文件
+- **WHEN** 某个源文件不在任何测试的构建里
+- **THEN** 它按 0% 计，检查失败
+
+### Requirement: 测试配对
+
+每个 `cxx/src/<名字>.cpp` MUST 有对应的 `cxx/test/<名字>_test.cpp`；每个 `cxx/test/<名字>_test.cpp` MUST 有对应的源文件。
+
+#### Scenario: 源文件没有测试
+- **WHEN** 新增 `cxx/src/print.cpp` 而没有 `cxx/test/print_test.cpp`
+- **THEN** 检查失败，指出缺少的测试文件
+
+#### Scenario: 测试没有源文件
+- **WHEN** 存在 `cxx/test/print_test.cpp` 而没有 `cxx/src/print.cpp`
+- **THEN** 检查失败，指出孤立的测试文件
+
+### Requirement: clang-tidy 零告警
+
+固定版本的 clang-tidy 对 `cxx/` 下的 C++ 源码 MUST 零告警。启用的检查 MUST 包含标识符命名：类型为 PascalCase，函数和变量为 snake_case；导出给 Fortran 的符号 MUST 允许以下划线结尾的小写形式。
+
+#### Scenario: 类型名不合约定
+- **WHEN** 某个类型名不是 PascalCase
+- **THEN** 检查失败，指出该标识符
+
+#### Scenario: 函数名不合约定
+- **WHEN** 某个函数名不是 snake_case
+- **THEN** 检查失败，指出该标识符
+
+#### Scenario: 导出给 Fortran 的符号
+- **WHEN** 某个 `extern "C"` 函数名是小写加结尾下划线
+- **THEN** 命名检查不对它告警
+
+#### Scenario: 其它检查告警
+- **WHEN** 任一启用的检查对某个源文件告警
+- **THEN** 检查失败
+
+### Requirement: CodeQL 分析
+
+CI MUST 对 `cxx/` 下的 C++ 源码运行 CodeQL 分析，有任何结果时该 CI 作业 MUST 失败。上游的 C 源文件 MUST NOT 被纳入分析。
+
+#### Scenario: 引入有缺陷的代码
+- **WHEN** 一个 PR 往 `cxx/src` 里引入 CodeQL 能识别的缺陷
+- **THEN** 该 PR 的 CodeQL 作业失败
+
+#### Scenario: 上游的 C 源文件
+- **WHEN** CodeQL 作业运行
+- **THEN** `eesupp/src` 等上游目录里的 C 源文件不在分析范围内
+
+### Requirement: 文件命名与目录布局
+
+fork 自有的 C++ 源文件 MUST 位于 `cxx/src` 或 `cxx/test`，文件名 MUST 为 snake_case，扩展名 MUST 为 `.cpp` 或 `.hpp`。Fortran 胶水 MUST 位于 `cxx/fortran`。违反时提交 MUST 被阻止。
+
+#### Scenario: 文件名不是 snake_case
+- **WHEN** 暂存 `cxx/src/PrintMessage.cpp`
+- **THEN** 提交被阻止，指出该文件和约定
+
+#### Scenario: 扩展名不合约定
+- **WHEN** 暂存 `cxx/src/print.cc`
+- **THEN** 提交被阻止
+
+#### Scenario: C++ 源文件放在 cxx 之外
+- **WHEN** 暂存 `scripts/helper.cpp`
+- **THEN** 提交被阻止
+
+### Requirement: 门槛进入 CI 汇总并自证
+
+本规格的每条门槛 MUST 是 CI 汇总作业 `All checks passed` 的前置条件。每条守卫 MUST 在守卫自测里有双向断言：带违规的夹具被拒绝，干净的夹具被接受。
+
+#### Scenario: 任一门槛失败
+- **WHEN** 某个 PR 上任一门槛失败
+- **THEN** `All checks passed` 失败，分支保护阻止合并
+
+#### Scenario: 守卫自测
+- **WHEN** 运行 `make test-guardrails`
+- **THEN** 每条新增守卫各有一个被拒绝的违规夹具和一个被接受的干净夹具
+
+### Requirement: 约定与事实一致
+
+一条门槛装好后，`constraints.yaml` 降级清单里对应的延期项 MUST 被删除，`AGENTS.md` 的 Enforcement Index MUST 有它的一行。`AGENTS.md` MUST 不超过 320 行。
+
+#### Scenario: 覆盖率门槛装好之后
+- **WHEN** 覆盖率检查已经是 CI 阻塞项
+- **THEN** `constraints.yaml` 里不再有覆盖率的延期项，Enforcement Index 有覆盖率一行，`AGENTS.md` 不超过 320 行
