@@ -133,6 +133,20 @@ code_canonicality:
     description: "Upstream MITgcm trees keep upstream names (pkg/cost/cost_final.F is legitimate); the naming guard skips them"
     paths: [model, eesupp, pkg, tools, utils, verification, doc, optim, lsopt, jobs]
 
+# ── Private Names ──────────────────────────────────────────────
+# The fork is public: no file may name the verification cluster, its users, its
+# nodes or its directories.
+
+private_names:
+  # What scripts/oracle/hpc.sh recorded of the real names. Checking only the
+  # settings below would miss a user name behind $USER or a host behind an alias.
+  names_file: ".hpc.names"
+  # Present without names_file, it means the real names are still unknown; passing
+  # then would let a leak through on a machine that does use the cluster.
+  settings_file: ".hpc.env"
+  severity: "block"
+  enforced_by: "scripts/guards/check-private-names.sh"
+
 # ── Size Limits (C++ root) ─────────────────────────────────────
 
 size_limits:

@@ -447,7 +447,117 @@ expect_oracle "oracle output: broken line inside .hpc.env, not quoted" 2 \
   "oracle: .hpc.env does not load cleanly" bash $hpc result exp1
 rm -f .hpc.env .hpc.names
 
-# ── 17. Every violation is gone again ──────────────────────────
+# ── 17. Private cluster names ──────────────────────────────────
+# Section 16's invented names and its leak check. Cases that assert the guard's
+# own exit status run it directly: through make, every failure is exit 2.
+guard="scripts/guards/check-private-names.sh"
+title="private-names: cluster names in files on their way into this public fork:"
+unknown="private-names: this working tree has .hpc.env but no .hpc.names, so the real names are unknown
+  fix: connect to the cluster once from that working tree (for example \`make compare-result\`)"
+incomplete="private-names: .hpc.names in this working tree is incomplete:"
+known_names() {
+  printf '%s\n' "alias hidden-alias" "dir /lustre/proj-9/oracle" "host login7.quartz.example" \
+    "node c3f1" "node qn07" "user zoltan" > .hpc.names
+}
+# stage FILE LINE... — stage FILE holding LINEs; unstage drops all such files.
+stage() {
+  mkdir -p "$(dirname "$1")" && printf '%s\n' "${@:2}" > "$1" && git add -- "$1"
+}
+unstage() {
+  git reset --quiet --hard
+}
+
+stage notes/run.txt "ran as zoltan"
+expect_oracle "private names: neither file, 0 names" 0 \
+  "private-names: 0 names to look for (no .hpc.env, no .hpc.names)." bash $guard
+cat > .hpc.env <<'ENV'
+MITGCM_HPC_HOST=hidden-alias
+MITGCM_HPC_DIR='/lustre/$USER/oracle'
+ENV
+expect_oracle "private names: settings without recorded names" 2 "$unknown" bash $guard
+known_names
+echo 'dir /lustre/$USER/oracle' >> .hpc.names
+expect_oracle "private names: unexpanded variable" 2 "$incomplete
+  line 7: the value holds an unexpanded variable" bash $guard
+printf '%s\n' "node qn07" "host login7.quartz.example" > .hpc.names
+expect_oracle "private names: no user recorded" 2 "$incomplete
+  no usable \"user\" line" bash $guard
+known_names
+printf '%s\n' "cluster quartz" "node" $'host login7\r' >> .hpc.names
+expect_oracle "private names: malformed lines, not quoted" 2 "$incomplete
+  line 7: not \"<kind> <value>\"
+  line 8: not \"<kind> <value>\"
+  line 9: not \"<kind> <value>\"" bash $guard
+known_names
+unstage
+
+stage notes/run.txt "a clean line" "on login7.quartz.example"
+expect_oracle "private names: host name staged" 1 "$title
+  notes/run.txt:2" bash $guard
+expect_oracle "private names: nothing leaks under bash -x" 1 "  notes/run.txt:2" bash -x $guard
+expect_reject "private names, staged (make)" "$title" make -s private-names-staged
+expect_reject "private names, staged (commit hook)" "$title" bash .git-hooks/pre-commit
+unstage
+stage notes/user.txt "ran as zoltan"
+stage notes/dir.txt "in /lustre/proj-9/oracle/jobs"
+expect_oracle "private names: real user and expanded path behind an alias and \$USER" 1 "$title
+  notes/dir.txt:1
+  notes/user.txt:1" bash $guard
+unstage
+
+stage notes/words.txt "commits 9ac3f1d2, c3f1d2 and 9ac3f1" "/lustre/proj-9/oracle2"
+expect_oracle "private names: part of a longer word is no name" 0 \
+  "private-names: 1 files checked for 6 names, none found." bash $guard
+unstage
+stage notes/ends.txt "(c3f1)" "log_c3f1_out" "-I/lustre/proj-9/oracle/include"
+expect_oracle "private names: next to punctuation, a path after -I" 1 "$title
+  notes/ends.txt:1
+  notes/ends.txt:2
+  notes/ends.txt:3" bash $guard
+unstage
+
+stage notes/qn07/clean.txt "a clean line"
+stage notes/日志.txt "on qn07"
+expect_oracle "private names: in a path, and under a non-ASCII path" 1 "$title
+  notes/<cluster-node>/clean.txt  the path itself holds a name
+  notes/日志.txt:1" bash $guard
+unstage
+
+pinned="scripts/oracle/job.sh"
+echo "# on qn07" >> $pinned
+added_at=$(($(wc -l < $pinned)))
+git add $pinned && git show HEAD:$pinned > $pinned
+expect_oracle "private names: staged, then removed from the working tree only" 1 "$title
+  $pinned:$added_at" bash $guard
+unstage
+ln -sf /lustre/proj-9/oracle/job.sh $pinned && git add $pinned
+expect_oracle "private names: target of a link, staged" 1 "  $pinned:1" bash $guard
+expect_oracle "private names: target of a link, since pin" 1 "  $pinned:1" bash $guard --since-pin
+unstage
+
+echo "# on qn07" >> $pinned
+git commit --quiet -am "chore: name a node in a file the pin has"
+mkdir notes && echo "ran as zoltan" > notes/untracked.txt
+expect_oracle "private names: since pin, committed change and untracked file" 1 "$title
+  $pinned:$added_at
+  notes/untracked.txt:1" bash $guard --since-pin
+expect_reject "private names, since pin (make)" "$title" make -s private-names
+expect_reject "private names, since pin (make check)" "$title" make -s check
+rm -rf notes && git reset --quiet --hard HEAD^
+
+git worktree add --quiet --detach "$tmp/linked"
+cd "$tmp/linked" || exit 1
+stage notes/run.txt "on qn07"
+expect_oracle "private names: linked worktree uses the main one's names" 1 "$title
+  notes/run.txt:1" bash $guard
+cp "$fx/.hpc.env" .
+expect_oracle "private names: linked worktree with its own settings only" 2 "$unknown" bash $guard
+cd "$fx" || exit 1
+git worktree remove --force "$tmp/linked"
+expect_accept "private names, since pin (clean tree)" make -s private-names
+rm -f .hpc.env .hpc.names
+
+# ── 18. Every violation is gone again ──────────────────────────
 expect_accept "all guards (clean tree after the violations were removed)" make -s check
 
 echo

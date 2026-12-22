@@ -84,8 +84,7 @@ Run `make setup` once after clone: hooks on, push to upstream off, `gh` default 
 |------|---------|
 | Run all static guards | `make check` |
 | Format C++ / check format | `make fmt` / `make fmt-check` |
-| Size and complexity | `make lint` |
-| Duplicate and dead code | `make anti-drift` |
+| Size and complexity / duplicate and dead code | `make lint` / `make anti-drift` |
 | Prove the guards work | `make test-guardrails` |
 | Build and run the reference on the cluster | `make oracle-ref` |
 | Compare a commit against the reference | `make compare` (optional `EXP=<experiment> REV=<commit>`) |
@@ -240,7 +239,7 @@ Agents check this table before editing. Touching a listed path needs the owner's
 - **Skills and scratch**: agent skills live in the untracked `.claude/` directory and do not run in CI. Scratch files live outside the working tree.
 - **Tiers**: local = edit and static guards, no model builds or runs. Cluster = only `make oracle-ref`, `make compare`, `make compare-result`, inside the oracle work directory. Upstream = fetch only.
 - **Concurrency**: parallel agents use separate worktrees and branches, and rebase onto `master` before a PR. One cluster job per experiment and commit at a time.
-- **Secrets**: never read, print or commit `.hpc.env`; open `.hpc.env.example` instead. No host names, user names or tokens in commits, PRs or logs.
+- **Secrets**: never read, print or commit `.hpc.env` or `.hpc.names`; open `.hpc.env.example` instead. No host names, user names or tokens in commits, PRs or logs.
 - **Generated artifacts**: per-experiment `build/` and `run/` contents are untracked and never committed. Reference outputs change only with the oracle pin.
 - **Iteration**: at most 3 fix-and-recheck cycles per failing check, then stop and report. Never weaken, skip or delete a check to get green. Checkpoint-commit at green.
 - **Incident ratchet**: a lesson costing more than 30 minutes becomes a dated note above; the third same-class incident becomes a guard, not more prose.
@@ -295,6 +294,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | Legacy size baseline | `constraints.yaml` (baseline), `scripts/guards/check-baseline.sh` | `make baseline`, CI | block |
 | Conventional commits | `.git-hooks/commit-msg` | commit-msg hook | block |
 | Secrets in commits | gitleaks, pinned in `.github/workflows/ci.yml` | pre-commit, `make secrets`, CI | block |
+| Private cluster names | `constraints.yaml` (private_names), `scripts/guards/check-private-names.sh` | pre-commit, `make private-names`; CI has no names to check | block |
 | PR diff size, 400 lines | `constraints.yaml` (size_limits) | CI job diff-size-guard | block |
 | Guard self-proof | `scripts/test-guardrails.sh` | `make test-guardrails`, CI | block |
 | Numeric thresholds and patterns | `constraints.yaml`, read through `scripts/guards/constraint.py` | `make check`, CI | block |
@@ -314,7 +314,7 @@ Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.
-- Hooks and the upstream push block are local git config: a clone that never ran `make setup` has neither. CI repeats the guards, not the push block.
+- Hooks and the upstream push block are local git config: a clone that never ran `make setup` has neither. CI repeats the guards, not the push block. The private-name guard has no names in CI, so it works on the local machine only; it reads files, not commit messages or PR text.
 - Diff-size guard: the `diff-limit-exempt` label skips it; the justification is checked by the reviewer.
 
 A blind spot declared here is a review obligation, not an accepted loss.
