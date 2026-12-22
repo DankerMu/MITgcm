@@ -346,6 +346,15 @@ stand-in: one more line" stand_in_job "print('$job_text\nstand-in: one more line
 job_text="compare: no monitor lines and 2 state files identical."
 expect_job "C9 identical without a monitor line count" 2 ERROR "$job_undecided" cand "$job_text" \
   stand_in_job "print('$job_text')"
+# Exit 0, but the only line misses one part of the "identical" sentence's pattern.
+inexact_job() {
+  expect_job "$1" 2 ERROR "$job_undecided" cand "$2" stand_in_job "print('$2')"
+}
+inexact_job "C10 identical, after other text" "x compare: 1 monitor lines and 2 state files identical."
+inexact_job "C11 identical, before other text" "compare: 1 monitor lines and 2 state files identical. x"
+inexact_job "C12 identical, no full stop" "compare: 1 monitor lines and 2 state files identical!"
+inexact_job "C13 identical, monitor line count empty" "compare:  monitor lines and 2 state files identical."
+inexact_job "C14 identical, state file count empty" "compare: 1 monitor lines and  state files identical."
 expect_job "J6 candidate does not build" 1 FAIL "the candidate build or run failed" cand \
   "build failed in
 stub make: broken.F does not compile" run_job compare "$job_broken"
