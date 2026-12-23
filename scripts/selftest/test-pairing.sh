@@ -28,12 +28,13 @@ pairing_lines() {
 pairing_found=$(fixture_status)
 mv cxx/src/clean.cpp cxx/test/clean_test.cpp "$tmp/"
 
-pairing_tree cxx/src/only.hpp cxx/test/check.hpp cxx/other/src/x.cpp cxx/other/test/y_test.cpp
+pairing_tree cxx/src/only.hpp cxx/test/check.hpp cxx/other/src/x.cpp cxx/other/test/y_test.cpp \
+  cxx/src_gen/x.cpp cxx/test_support/y_test.cpp cxx/test_support/z.cpp
 expect_pairing "T1 no .cpp in src or test, only headers and another directory" 0 "0 files checked"
-rm -r cxx/other
+rm -r cxx/other cxx/src_gen cxx/test_support
 
-pairing_tree cxx/src/one.cpp cxx/src/two.cpp cxx/src/alone.hpp \
-  cxx/test/one_test.cpp cxx/test/two_test.cpp cxx/test/check.hpp
+pairing_tree cxx/src/one.cpp cxx/src/two_test_kit.cpp cxx/src/alone.hpp \
+  cxx/test/one_test.cpp cxx/test/two_test_kit_test.cpp cxx/test/check.hpp
 pairing_summary="=test-pairing: 2 sources and 2 tests checked, all paired."
 expect_pairing "T2 two pairs, a header on each side" 0 "$pairing_summary"
 expect_exact "test pairing: T10 two pairs through make" 0 "$pairing_summary" make -s test-pairing
@@ -54,8 +55,8 @@ expect_pairing "T4 a test without a source" 1 \
 pairing_tree cxx/src/only.hpp cxx/test/only_test.cpp
 expect_pairing "T5 a test paired with a header" 0 "=test-pairing: 0 sources and 1 tests checked, all paired."
 
-pairing_tree cxx/src/a/x.cpp cxx/test/a/x_test.cpp
-expect_pairing "T6 a pair in a subdirectory" 0 "=test-pairing: 1 sources and 1 tests checked, all paired."
+pairing_tree cxx/src/src/x.cpp cxx/test/src/x_test.cpp cxx/src/test/y.cpp cxx/test/test/y_test.cpp
+expect_pairing "T6 two pairs in subdirectories" 0 "=test-pairing: 2 sources and 2 tests checked, all paired."
 
 pairing_tree cxx/src/a/x.cpp cxx/test/x_test.cpp
 expect_pairing "T7 the same name in different directories" 1 \
@@ -106,6 +107,12 @@ rm -r framework
 pairing_tree cxx/test/helper.cpp
 expect_pairing "T15 a .cpp that is not a test, alone" 1 \
   "=  cxx/test/helper.cpp: not a test, its name must end in _test.cpp"
+
+# A lookup on disk goes red only where the disk ignores case, as on macOS.
+pairing_tree cxx/src/Print.cpp cxx/test/print_test.cpp
+expect_pairing "T16 names that differ only in case" 1 \
+  "=  cxx/src/Print.cpp: no test, expected cxx/test/Print_test.cpp
+=  cxx/test/print_test.cpp: no source, expected cxx/src/print.cpp or cxx/src/print.hpp"
 
 pairing_tree
 mv "$tmp/clean.cpp" cxx/src/
