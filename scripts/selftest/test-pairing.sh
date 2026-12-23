@@ -31,6 +31,7 @@ mv cxx/src/clean.cpp cxx/test/clean_test.cpp "$tmp/"
 pairing_tree cxx/src/only.hpp cxx/test/check.hpp cxx/other/src/x.cpp cxx/other/test/y_test.cpp \
   cxx/src_gen/x.cpp cxx/test_support/y_test.cpp cxx/test_support/z.cpp
 expect_pairing "T1 no .cpp in src or test, only headers and another directory" 0 "0 files checked"
+expect_accept "test pairing: T1 and prints nothing else" test "$(printf '%s\n' "$out" | grep -c '')" -eq 1
 rm -r cxx/other cxx/src_gen cxx/test_support
 
 pairing_tree cxx/src/one.cpp cxx/src/two_test_kit.cpp cxx/src/alone.hpp \
@@ -69,13 +70,13 @@ expect_pairing "T8 a .cpp that is not a test, beside a pair" 1 \
 
 # two_test.cpp.cpp begins with the name two.cpp needs: only the exact name counts.
 pairing_tree cxx/src/one.cpp cxx/src/two.cpp cxx/test/a/p_test.cpp cxx/test/q_test.cpp \
-  cxx/test/a/helper.cpp cxx/test/two_test.cpp.cpp
+  cxx/test/a/smoketest.cpp cxx/test/two_test.cpp.cpp
 expect_pairing "T9 two violations of each kind" 1 \
   "=  cxx/src/one.cpp: no test, expected cxx/test/one_test.cpp
 =  cxx/src/two.cpp: no test, expected cxx/test/two_test.cpp
 =  cxx/test/a/p_test.cpp: no source, expected cxx/src/a/p.cpp or cxx/src/a/p.hpp
 =  cxx/test/q_test.cpp: no source, expected cxx/src/q.cpp or cxx/src/q.hpp
-=  cxx/test/a/helper.cpp: not a test, its name must end in _test.cpp
+=  cxx/test/a/smoketest.cpp: not a test, its name must end in _test.cpp
 =  cxx/test/two_test.cpp.cpp: not a test, its name must end in _test.cpp"
 pairing_lines "T9 one line for each of the six" 6
 
