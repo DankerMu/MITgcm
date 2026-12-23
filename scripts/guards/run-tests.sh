@@ -49,7 +49,8 @@ for test in $tests; do
   fi
   "$build/$files" 2>&1 | tee "$build/output"
   status=${PIPESTATUS[0]}
-  count=$(sed -n 's/^\([0-9][0-9]*\) tests, [0-9][0-9]* failed$/\1/p' "$build/output" | tail -1)
+  # LC_ALL=C: in a UTF-8 locale macOS sed stops at a byte that is not valid UTF-8.
+  count=$(LC_ALL=C sed -n 's/^\([0-9][0-9]*\) tests, [0-9][0-9]* failed$/\1/p' "$build/output" | tail -1)
   if [ "$status" -ne 0 ]; then
     failures="$failures$test: failed (exit $status)"$'\n'
   elif [ -z "$count" ]; then

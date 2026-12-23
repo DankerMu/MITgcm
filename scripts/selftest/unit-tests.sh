@@ -62,6 +62,13 @@ echo "int declared();" > cxx/src/only.hpp
 expect_unit "U2 a header in src, no test" 1 "no tests"
 rm -f cxx/src/only.hpp
 
+echo "int declared();" > cxx/src/only.tpp
+unit_extensions=$(sed -n '/^  cxx_source_extensions: /p' constraints.yaml)
+rewrite_constraint '^  cxx_source_extensions: .*$' '  cxx_source_extensions: [cpp, tpp]'
+expect_unit "U24 a source with an extension only constraints.yaml names" 1 "no tests"
+rewrite_constraint '^  cxx_source_extensions: .*$' "$unit_extensions"
+rm -f cxx/src/only.tpp
+
 unit_test alone_test.cpp <<< "TEST(alone) { CHECK(1 == 2); }"
 expect_unit "U16 a failing test, no source" 1 "=cxx/test/alone_test.cpp:2: alone: CHECK(1 == 2) failed"
 mv "$tmp/clean.cpp" cxx/src/clean.cpp
@@ -78,10 +85,14 @@ CPP
 unit_test second_test.cpp <<< "TEST(multiplies) { CHECK(2 * 2 == 4); CHECK(2 * 3 == 6); }"
 unit_test decoy.cpp <<< '#error "not a test"'
 unit_test core/ignored_test.cpp <<< '#error "ignored by git"'
-expect_unit "U3 two files pass, two decoys" 0 "=test: 3 tests in 2 files, all passed."
+unit_test gone_test.cpp <<< '#error "deleted from disk"'
+git add cxx/test/first_test.cpp cxx/test/gone_test.cpp # second_test.cpp stays untracked
+rm cxx/test/gone_test.cpp # still in the index, so git lists it
+expect_unit "U3 two files pass, two decoys, one deleted file" 0 "=test: 3 tests in 2 files, all passed."
 expect_accept "unit tests: U3 the total is the last line" \
   test "$(printf '%s\n' "$out" | tail -1)" = "test: 3 tests in 2 files, all passed."
 expect_accept "unit tests: U3 through make" make -s test
+git reset --quiet -- cxx/test/first_test.cpp cxx/test/gone_test.cpp
 
 unit_fresh
 unit_test fails_test.cpp << 'CPP'
@@ -102,12 +113,16 @@ expect_reject "unit tests: U4 through make" "cxx/test/fails_test.cpp: failed (ex
 unit_fresh
 unit_test a_test.cpp <<< '#error "broken"'
 unit_test b_test.cpp <<< "TEST(fails) { CHECK(1 == 1); CHECK(1 == 2); }"
-unit_test c_test.cpp <<< "TEST(one) { CHECK(1 == 1); CHECK(2 == 2); } TEST(two) { CHECK(3 == 3); }"
-expect_unit "U5 broken, failing and passing file" 1 "cxx/test/a_test.cpp: did not compile
+unit_test c_test.cpp <<< $'#include <cstdlib>\nTEST(exits) { std::exit(0); }'
+unit_test d_test.cpp <<< '#error "broken"'
+unit_test e_test.cpp <<< "TEST(one) { CHECK(1 == 1); CHECK(2 == 2); } TEST(two) { CHECK(3 == 3); }"
+expect_unit "U5 broken, failing, exiting, broken and passing file" 1 "cxx/test/a_test.cpp: did not compile
 cxx/test/b_test.cpp: failed (exit 1)
+cxx/test/c_test.cpp: no summary line
+cxx/test/d_test.cpp: did not compile
 =2 tests, 0 failed"
-expect_accept "unit tests: U5 one line for each of the two" \
-  test "$(printf '%s\n' "$out" | grep -c '^  cxx/test/')" -eq 2
+expect_accept "unit tests: U5 one line for each of the four" \
+  test "$(printf '%s\n' "$out" | grep -c '^  cxx/test/')" -eq 4
 
 unit_fresh
 unit_test empty_test.cpp < /dev/null
@@ -128,6 +143,7 @@ CPP
 expect_unit "U8 abort after a failed CHECK" 1 "=cxx/test/aborts_test.cpp:4: aborts: CHECK(1 == 2) failed
 cxx/test/aborts_test.cpp: failed (exit 134)"
 expect_unit "U9 no compiler" 2 'required tool "no-such-compiler" not found' CXX=no-such-compiler
+expect_unit "U9 CXX is empty" 2 'required tool "" not found' CXX=
 
 unit_fresh
 unit_test before_test.cpp <<< "TEST(before) { CHECK(1 == 1); }"
@@ -136,6 +152,37 @@ unit_test exits_test.cpp << 'CPP'
 TEST(exits) { std::exit(0); }
 CPP
 expect_unit "U17 exit(0) inside a test, after a file that passes" 1 "cxx/test/exits_test.cpp: no summary line"
+
+unit_fresh
+unit_quoted=$(printf 'grid_\347\275\221_test.cpp') # git quotes this name
+unit_test ascii_test.cpp <<< "TEST(passes) { CHECK(1 == 1); }"
+unit_test "$unit_quoted" <<< "TEST(quoted) { CHECK(1 == 2); }"
+expect_unit "U19 a failing file with a non-ASCII name" 1 "=cxx/test/$unit_quoted:2: quoted: CHECK(1 == 2) failed"
+
+unit_fresh
+unit_test prints_test.cpp <<< 'TEST(prints) { std::printf("step 3"); CHECK(1 == 1); }'
+expect_unit "U20 stdout left without a final newline" 0 "=1 tests, 0 failed"
+
+unit_fresh
+unit_test byte_test.cpp <<< 'TEST(prints) { std::printf("\xff\n"); CHECK(1 == 1); }'
+expect_unit "U21 a byte that is not UTF-8" 0 "=1 tests, 0 failed" LC_ALL=en_US.UTF-8
+
+unit_fresh
+unit_test early_test.cpp << 'CPP'
+static const bool early = [] { CHECK(1 == 2); return true; }();
+TEST(passes) { CHECK(early); }
+CPP
+expect_unit "U22 a failed CHECK before main" 1 "=cxx/test/early_test.cpp:2: (no test): CHECK(1 == 2) failed
+cxx/test/early_test.cpp: failed (exit 134)"
+
+unit_fresh
+unit_test late_test.cpp << 'CPP'
+static struct Late { ~Late() { CHECK(1 == 2); } } late;
+TEST(passes) { CHECK(1 == 1); }
+CPP
+expect_unit "U23 a failed CHECK after main" 1 "=1 tests, 0 failed
+=cxx/test/late_test.cpp:2: (no test): CHECK(1 == 2) failed
+cxx/test/late_test.cpp: failed (exit 134)"
 
 # ── What is built, and how ─────────────────────────────────────
 unit_fresh
@@ -187,6 +234,15 @@ mkdir cxx/src/deep && echo "int paired() { return 7; }" > cxx/src/deep/pair.cpp
 unit_test deep/pair_test.cpp <<< "int paired(); TEST(pair) { CHECK(paired() == 7); }"
 expect_unit "U15 paired source in the same subdirectory" 0 "=1 tests, 0 failed"
 rm -r cxx/src/deep
+
+unit_fresh
+unit_test deep/rooted_test.cpp <<< "TEST(rooted) { CHECK(1 == 2); }"
+mkdir framework && mv cxx/test framework/test
+unit_root=$(sed -n '/^  cxx_root: /p' constraints.yaml)
+rewrite_constraint '^  cxx_root: .*$' '  cxx_root: "framework"'
+expect_unit "U25 another C++ root" 1 "=framework/test/deep/rooted_test.cpp:2: rooted: CHECK(1 == 2) failed"
+rewrite_constraint '^  cxx_root: .*$' "$unit_root"
+rm -r framework
 
 # ── What a run leaves behind ───────────────────────────────────
 # UNIT_FAIL makes the same file fail, so both runs see the same repository.
