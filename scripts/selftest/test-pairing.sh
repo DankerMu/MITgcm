@@ -35,7 +35,8 @@ expect_accept "test pairing: T1 and prints nothing else" test "$(printf '%s\n' "
 rm -r cxx/other cxx/src_gen cxx/test_support
 
 pairing_tree cxx/src/one.cpp cxx/src/one.hpp cxx/src/two_test_kit.cpp cxx/src/alone.hpp \
-  cxx/test/one_test.cpp cxx/test/two_test_kit_test.cpp cxx/test/check.hpp
+  cxx/test/one_test.cpp cxx/test/two_test_kit_test.cpp cxx/test/check.hpp \
+  cxx/src/one.cpp.in cxx/test/one_test.cpp.in
 pairing_summary="=test-pairing: 2 sources and 2 tests checked, all paired."
 expect_pairing "T2 two pairs, a header on each side" 0 "$pairing_summary"
 expect_exact "test pairing: T10 two pairs through make" 0 "$pairing_summary" make -s test-pairing
