@@ -189,6 +189,23 @@ CPP
 expect_unit "U10 paired source on a replaced extern C function" 0 "=1 tests, 0 failed"
 rm -f cxx/src/stepper.hpp cxx/src/stepper.cpp
 
+# Link order is the order of the initialisers here; a glob in C puts table.o first.
+unit_fresh
+cat > cxx/src/table.cpp << 'CPP'
+extern "C" int kernel_();
+static int start = kernel_();
+int first() { return start; }
+CPP
+unit_test table_test.cpp << 'CPP'
+#include <cstdlib>
+static int canned = std::atoi("7");
+extern "C" int kernel_() { return canned; }
+int first();
+TEST(holds) { CHECK(first() == 7); }
+CPP
+expect_unit "U27 the test is linked before its paired source" 0 "=1 tests, 0 failed" LC_ALL=C
+rm -f cxx/src/table.cpp
+
 unit_fresh
 unit_test one_test.cpp <<< 'extern "C" int kernel_() { return 1; } TEST(one) { CHECK(kernel_() == 1); }'
 unit_test two_test.cpp <<< 'extern "C" int kernel_() { return 2; } TEST(two) { CHECK(kernel_() == 2); }'
