@@ -155,7 +155,7 @@ Minimal mergeable slice: atomic - 一次全量运行、它的重跑和由此得�
 
 ## 14. C++ 质量门槛：单元测试入口与测试配对
 
-- [ ] 14.1 `cxx/test/check.hpp`（断言、用例注册、失败计数，只用标准库）与 `make test`：用所在机器的 C++17 编译器构建并运行 `cxx/test` 下的测试；`cxx/src` 没有源文件时报告 0 个文件。验证：夹具用例“一个断言失败得非零并指出测试名与位置”“有源文件但没有测试运行得非零”“全部通过得 0”通过
+- [x] 14.1 `cxx/test/check.hpp`（断言、用例注册、失败计数，只用标准库）与 `make test`：用所在机器的 C++17 编译器构建并运行 `cxx/test` 下的测试；`cxx/src` 没有源文件、`cxx/test` 也没有测试时报告 0 个文件。验证：夹具用例“一个断言失败得非零并指出测试名与位置”“有源文件但没有测试运行得非零”“全部通过得 0”通过
 - [ ] 14.2 新守卫 `scripts/guards/check-test-pairing.sh`，接入提交钩子和 `make check`。验证：夹具用例“源文件没有测试被拒”“测试没有源文件被拒”“成对时通过”通过
 - [ ] 14.3 `.github/workflows/ci.yml` 运行 `make test` 并接入 `All checks passed`；`constraints.yaml` 删除 `tdd_enforcement` 延期项；`AGENTS.md` 的 Stack 表、Daily commands 与 Enforcement Index 同步，并注明单元测试不算构建模型。验证：`make check` 通过，该 PR 的 CI 全绿，`wc -l AGENTS.md` 不超过 320
 

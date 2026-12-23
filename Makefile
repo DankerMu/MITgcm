@@ -18,7 +18,7 @@ GITLEAKS := gitleaks git --no-banner --no-color --redact
 .PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
 	private-names-staged frozen baseline \
 	size complexity duplicate-code dead-code static fmt fmt-check secrets secrets-staged \
-	test-guardrails oracle-ref compare compare-result census
+	test test-guardrails oracle-ref compare compare-result census
 
 # ── Setup ──────────────────────────────────────────────────────
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
@@ -98,6 +98,10 @@ secrets-staged:
 	@command -v gitleaks >/dev/null 2>&1 || { echo "secrets: required tool \"gitleaks\" not found — brew install gitleaks" >&2; exit 2; }
 	@$(GITLEAKS) --pre-commit --staged .
 	@echo "secrets: staged changes scanned, no leaks."
+
+# ── C++ unit tests ─────────────────────────────────────────────
+test:
+	@bash $(GUARDS)/run-tests.sh
 
 # ── Guard self-proof ───────────────────────────────────────────
 test-guardrails:
