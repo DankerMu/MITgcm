@@ -112,6 +112,7 @@ unit_fresh
 echo "int unused() { return 1 }" > cxx/src/typo.cpp
 unit_test typo_test.cpp <<< "TEST(passes) { CHECK(1 == 1); }"
 expect_unit "U26 a broken paired source the test does not use" 1 "cxx/test/typo_test.cpp: did not compile"
+expect_accept "unit tests: U26 no link is attempted after it" test "${out#*typo.o}" = "$out"
 rm -f cxx/src/typo.cpp
 
 unit_fresh

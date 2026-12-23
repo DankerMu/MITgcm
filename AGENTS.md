@@ -314,7 +314,7 @@ Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.
 - Hooks and the upstream push block are local git config: a clone that never ran `make setup` has neither. CI repeats the guards, not the push block. The private-name guard has no names in CI, so it works on the local machine only; it reads files, not commit messages or PR text.
-- Coverage: only lines the compiler emitted in the measured build count. Unused inline functions and templates in headers, code an `#ifdef` switches off, and functions named `__…` (gcovr skips them) are neither run nor missed. Compilers count lines differently; CI (Linux, OpenMP on) decides.
+- Coverage counts only lines gcovr reports in the measured build. Not reported: unused inline functions and templates, code an `#ifdef` switches off, functions named `__…`, and under GCC the body of an OpenMP `parallel` or `task`: keep it to one call. Compilers differ; CI (Linux, OpenMP on) decides.
 - Diff-size guard: the `diff-limit-exempt` label skips it; the justification is checked by the reviewer.
 
 A blind spot declared here is a review obligation, not an accepted loss.
