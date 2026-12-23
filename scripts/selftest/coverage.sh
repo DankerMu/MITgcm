@@ -121,7 +121,9 @@ rm gcovr.cfg
 coverage_big 795 205 " // GCOVR_EXCL_LINE"
 expect_coverage "C12 exclusion markers on the lines that never ran" 1 "  cxx/src/big.cpp: 79% ("
 
-# ── What the runs leave behind ─────────────────────────────────
+# ── Where the runs build and what they leave behind ────────────
+coverage_test where "#include <cstdlib>" 'std::system("ls -A \"$TMPDIR\" | grep -q .") == 0'
+expect_coverage "C14 the build is in TMPDIR" 1 "  cxx/src/big.cpp: 79% ("
 rm -rf cxx/src cxx/test && mkdir cxx/src && mv "$tmp/clean.cpp" cxx/src/clean.cpp
 expect_accept "coverage: C14 the fixture is as it was" test "$(fixture_status)" = "$coverage_found"
 expect_accept "coverage: C14 TMPDIR is empty" test -z "$(ls -A "$coverage_tmpdir")"
