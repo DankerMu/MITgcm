@@ -34,7 +34,7 @@ expect_pairing "T1 no .cpp in src or test, only headers and another directory" 0
 expect_accept "test pairing: T1 and prints nothing else" test "$(printf '%s\n' "$out" | grep -c '')" -eq 1
 rm -r cxx/other cxx/src_gen cxx/test_support
 
-pairing_tree cxx/src/one.cpp cxx/src/two_test_kit.cpp cxx/src/alone.hpp \
+pairing_tree cxx/src/one.cpp cxx/src/one.hpp cxx/src/two_test_kit.cpp cxx/src/alone.hpp \
   cxx/test/one_test.cpp cxx/test/two_test_kit_test.cpp cxx/test/check.hpp
 pairing_summary="=test-pairing: 2 sources and 2 tests checked, all paired."
 expect_pairing "T2 two pairs, a header on each side" 0 "$pairing_summary"
@@ -56,7 +56,7 @@ expect_pairing "T4 a test without a source" 1 \
 pairing_tree cxx/src/only.hpp cxx/test/only_test.cpp
 expect_pairing "T5 a test paired with a header" 0 "=test-pairing: 0 sources and 1 tests checked, all paired."
 
-pairing_tree cxx/src/src/x.cpp cxx/test/src/x_test.cpp cxx/src/test/y.cpp cxx/test/test/y_test.cpp
+pairing_tree cxx/src/a/src/x.cpp cxx/test/a/src/x_test.cpp cxx/src/a/test/y.cpp cxx/test/a/test/y_test.cpp
 expect_pairing "T6 two pairs in subdirectories" 0 "=test-pairing: 2 sources and 2 tests checked, all paired."
 
 pairing_tree cxx/src/a/x.cpp cxx/test/x_test.cpp
@@ -69,14 +69,14 @@ expect_pairing "T8 a .cpp that is not a test, beside a pair" 1 \
   "=  cxx/test/helper.cpp: not a test, its name must end in _test.cpp"
 
 # two_test.cpp.cpp begins with the name two.cpp needs: only the exact name counts.
-pairing_tree cxx/src/one.cpp cxx/src/two.cpp cxx/test/a/p_test.cpp cxx/test/q_test.cpp \
-  cxx/test/a/smoketest.cpp cxx/test/two_test.cpp.cpp
+pairing_tree cxx/src/one.cpp cxx/src/two.cpp cxx/test/a/b/p_test.cpp cxx/test/q_test.cpp \
+  cxx/test/a/b/smoketest.cpp cxx/test/two_test.cpp.cpp cxx/test/one_test.hpp
 expect_pairing "T9 two violations of each kind" 1 \
   "=  cxx/src/one.cpp: no test, expected cxx/test/one_test.cpp
 =  cxx/src/two.cpp: no test, expected cxx/test/two_test.cpp
-=  cxx/test/a/p_test.cpp: no source, expected cxx/src/a/p.cpp or cxx/src/a/p.hpp
+=  cxx/test/a/b/p_test.cpp: no source, expected cxx/src/a/b/p.cpp or cxx/src/a/b/p.hpp
 =  cxx/test/q_test.cpp: no source, expected cxx/src/q.cpp or cxx/src/q.hpp
-=  cxx/test/a/smoketest.cpp: not a test, its name must end in _test.cpp
+=  cxx/test/a/b/smoketest.cpp: not a test, its name must end in _test.cpp
 =  cxx/test/two_test.cpp.cpp: not a test, its name must end in _test.cpp"
 pairing_lines "T9 one line for each of the six" 6
 
