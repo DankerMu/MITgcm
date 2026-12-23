@@ -398,6 +398,8 @@ C++ 驱动通过一组 `extern "C"` 入口调用 Fortran。单元测试链接的
 
 每个测试文件单独构建成一个可执行文件：两个测试会各自提供同一个 Fortran 入口的替身，放不进同一个可执行文件。可执行文件由测试文件和配对的源文件组成，配对按相对路径（`cxx/test/<路径>/<名字>_test.cpp` 配 `cxx/src/<路径>/<名字>.cpp`，没有配对的源文件时只有测试文件），`main` 由那个头文件提供。配对之外的源文件怎么进测试还没有规定，等第一个需要它的文件出现时再定。构建产物放在仓库之外。
 
+每个文件单独编译成目标文件，再链接。编译器在目标文件旁边写下它读了哪些文件（依赖文件）；覆盖率检查靠它判断一个源文件在不在某个测试的构建里。环境变量 `CXXFLAGS` 里的选项加在每条编译和链接命令上，CI 用它打开 OpenMP（`-fopenmp`）。
+
 - **理由**：所有者的决定（不引入第三方库；本机和 CI 都跑）。
 - **备选**：doctest 或 Catch2。所有者否决。
 
@@ -411,7 +413,7 @@ C++ 驱动通过一组 `extern "C"` 入口调用 Fortran。单元测试链接的
 | clang-tidy | 固定版本，经 uvx 运行 | 零告警，含标识符命名检查 | CI，本机 |
 | CodeQL | GitHub 工作流，只分析 `cxx/` | 零结果 | CI |
 
-CI 里覆盖率以 Linux、开启 OpenMP 的构建为准。新门槛都接进汇总作业 `All checks passed`，这样分支保护不用改。gcovr、clang-tidy 的版本固定在 `constraints.yaml` 的 `stack.tools.gcovr`、`stack.tools.clang_tidy`（Python 的 netCDF4 模块在 `stack.tools.netcdf4`）。每条守卫在 `scripts/test-guardrails.sh` 里有双向断言。
+CI 里覆盖率以 Linux、开启 OpenMP 的构建为准。覆盖率检查用 `make test` 的同一个构建脚本，加上 `--coverage`。它只测量编译器在这一次构建里生成了代码的行：头文件里没有被任何测试用到的内联函数和模板、被预处理器去掉的代码（宏在这次构建里没有打开的 `#ifdef` 段）都不计入，既不算执行也不算漏测。两个编译器数出的可执行行有出入，贴近门槛的文件以 CI 的结果为准。新门槛都接进汇总作业 `All checks passed`，这样分支保护不用改。gcovr、clang-tidy 的版本固定在 `constraints.yaml` 的 `stack.tools.gcovr`、`stack.tools.clang_tidy`（Python 的 netCDF4 模块在 `stack.tools.netcdf4`）。每条守卫在 `scripts/test-guardrails.sh` 里有双向断言。
 
 **空状态。** 这些门槛在第 14 到 17 组装好，那时 `cxx/src` 里还没有任何 C++ 源文件（第一份在第 21 组）。覆盖率、clang-tidy、CodeQL 三项在没有 C++ 编译单元时都报告 0 个文件并以成功结束；作业照常运行，不是被跳过。CodeQL 对编译型语言在构建里没看到源码时会报错，所以它的作业先数编译单元，为 0 时不启动分析，直接报告 0 个文件。
 

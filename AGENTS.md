@@ -82,13 +82,11 @@ Run `make setup` once after clone: hooks on, push to upstream off, `gh` default 
 
 | Task | Command |
 |------|---------|
-| Run all static guards | `make check` |
+| Run all static guards / measure C++ line coverage / prove the guards work | `make check` / `make coverage` / `make test-guardrails` |
 | Format C++ / check format | `make fmt` / `make fmt-check` |
 | Size and complexity / duplicate and dead code | `make lint` / `make anti-drift` |
-| Prove the guards work | `make test-guardrails` |
 | Build and run the reference on the cluster | `make oracle-ref` |
-| Compare a commit against the reference | `make compare` (optional `EXP=<experiment> REV=<commit>`) |
-| Re-read a stored verdict | `make compare-result` |
+| Compare a commit against the reference / re-read a stored verdict | `make compare` (optional `EXP=<experiment> REV=<commit>`) / `make compare-result` |
 
 All commands route through the root `Makefile`. No dev server, type-check, unit-test or local build target exists; add one to the `Makefile` when its tool lands, never as an ad-hoc command.
 
@@ -246,8 +244,8 @@ Agents check this table before editing. Touching a listed path needs the owner's
 
 ### Debugging CI failures (protocol)
 
-1. Classify the failing layer: job `guards` (step `Static guards` or `Guard self-test`) or job `diff-size-guard`. Take the first actionable error.
-2. Reproduce locally with the same target (`make check`, `make test-guardrails`), never "something close"; fix the root cause and re-run it.
+1. Classify the failing layer: job `guards` (step `Static guards`, `Coverage` or `Guard self-test`) or job `diff-size-guard`. Take the first actionable error.
+2. Reproduce locally with the same target (`make check`, `make coverage`, `make test-guardrails`), never "something close"; fix the root cause and re-run it.
 3. An environment mismatch (tool version, OS) becomes a dated entry in `## Important Development Notes`.
 
 ### Evidence requirements
@@ -290,6 +288,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | Dead code | `scripts/guards/check-dead-code.sh` | pre-commit, `make dead-code`, CI | block |
 | Static analysis | `scripts/guards/check-static.sh` | `make static`, CI | block |
 | Formatter | `.clang-format`, `scripts/guards/check-format.sh` | `make fmt-check`, CI | block |
+| Coverage, 80% per file | `constraints.yaml` (testing), `scripts/guards/check-coverage.sh` | `make coverage`, CI | block |
 | Frozen oracle paths | `constraints.yaml` (refactor_contract), `scripts/guards/check-frozen.sh` | pre-commit, `make frozen`, CI | block |
 | Legacy size baseline | `constraints.yaml` (baseline), `scripts/guards/check-baseline.sh` | `make baseline`, CI | block |
 | Conventional commits | `.git-hooks/commit-msg` | commit-msg hook | block |
@@ -306,7 +305,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 
 `constraints.yaml` is the machine-readable source of every threshold and pattern above; change it first. A rule with no entry here is a wish, not a rule.
 
-Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.downgrades`: coverage 80%, TDD pairing, clang-tidy and CodeQL (first C++ build target); release automation (clean cutover); compare as a CI block (self-hosted runner on the cluster).
+Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.downgrades`: TDD pairing, clang-tidy and CodeQL (first C++ build target); release automation (clean cutover); compare as a CI block (self-hosted runner on the cluster).
 
 ### Known blind spots (handed to review)
 
@@ -315,6 +314,7 @@ Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.
 - Hooks and the upstream push block are local git config: a clone that never ran `make setup` has neither. CI repeats the guards, not the push block. The private-name guard has no names in CI, so it works on the local machine only; it reads files, not commit messages or PR text.
+- Coverage: only lines the compiler emitted in the measured build count. Unused inline functions and templates in headers, and code an `#ifdef` switches off, are neither run nor missed. Compilers count lines differently; CI (Linux, OpenMP on) decides.
 - Diff-size guard: the `diff-limit-exempt` label skips it; the justification is checked by the reviewer.
 
 A blind spot declared here is a review obligation, not an accepted loss.
