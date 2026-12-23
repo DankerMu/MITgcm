@@ -19,7 +19,7 @@
 - **THEN** 退出码非零，输出指出测试名、断言所在的文件和行号
 
 #### Scenario: 还没有 C++ 源码
-- **WHEN** `cxx/src` 下没有 C++ 源文件
+- **WHEN** `cxx/src` 下没有 C++ 源文件（头文件也算），`cxx/test` 下也没有测试
 - **THEN** `make test` 报告检查了 0 个文件并通过
 
 #### Scenario: 有源码但没有测试运行

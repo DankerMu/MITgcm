@@ -590,6 +590,9 @@ rm -f .hpc.names
 # ── Oracle job on stub tools ───────────────────────────────────
 . "$repo_root/scripts/selftest/oracle-job.sh" || { echo "FATAL: the oracle job cases did not run" >&2; exit 1; }
 
+# ── C++ unit tests ─────────────────────────────────────────────
+. "$repo_root/scripts/selftest/unit-tests.sh" || { echo "FATAL: the unit test cases did not run" >&2; exit 1; }
+
 # ── 18. Every violation is gone again ──────────────────────────
 expect_accept "all guards (clean tree after the violations were removed)" make -s check
 
