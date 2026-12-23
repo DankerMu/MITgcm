@@ -52,15 +52,23 @@
 
 ### Requirement: 测试配对
 
-每个 `cxx/src/<名字>.cpp` MUST 有对应的 `cxx/test/<名字>_test.cpp`；每个 `cxx/test/<名字>_test.cpp` MUST 有对应的源文件。
+配对按相对路径：`cxx/src/<路径>/<名字>.cpp` 对应 `cxx/test/<路径>/<名字>_test.cpp`。`cxx/src` 下的每个 `.cpp` MUST 有对应的测试。`cxx/test` 下的每个 `<名字>_test.cpp` MUST 有对应的源文件，源文件可以是 `<名字>.cpp`，也可以是 `<名字>.hpp`。`cxx/test` 下的 `.cpp` 文件名 MUST 以 `_test.cpp` 结尾。两个目录下都没有 `.cpp` 时，检查 MUST 报告 0 个文件并以成功结束。
 
 #### Scenario: 源文件没有测试
 - **WHEN** 新增 `cxx/src/print.cpp` 而没有 `cxx/test/print_test.cpp`
 - **THEN** 检查失败，指出缺少的测试文件
 
 #### Scenario: 测试没有源文件
-- **WHEN** 存在 `cxx/test/print_test.cpp` 而没有 `cxx/src/print.cpp`
+- **WHEN** 存在 `cxx/test/print_test.cpp`，而 `cxx/src/print.cpp` 和 `cxx/src/print.hpp` 都没有
 - **THEN** 检查失败，指出孤立的测试文件
+
+#### Scenario: 测试只和头文件配对
+- **WHEN** 存在 `cxx/src/print.hpp` 和 `cxx/test/print_test.cpp`，没有 `cxx/src/print.cpp`
+- **THEN** 检查通过
+
+#### Scenario: `cxx/test` 下不是测试的 `.cpp`
+- **WHEN** 存在 `cxx/test/helper.cpp`
+- **THEN** 检查失败，指出这个文件的名字必须以 `_test.cpp` 结尾
 
 ### Requirement: clang-tidy 零告警
 

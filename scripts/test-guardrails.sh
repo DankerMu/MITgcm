@@ -66,6 +66,36 @@ expect_reject() {
   fi
 }
 
+# expect_exact NAME STATUS TEXTS CMD... — the command must exit with STATUS and
+# print every line of TEXTS: as a whole line after "=", else as a substring.
+expect_exact() {
+  name="$1" want_rc="$2" texts="$3"
+  shift 3
+  out=$("$@" 2>&1)
+  rc=$?
+  why=""
+  [ "$rc" -eq "$want_rc" ] || why="exit $rc, expected $want_rc"
+  while IFS= read -r text; do
+    case "$text" in
+      =*) printf '%s\n' "$out" | grep -xF -- "${text#=}" ;;
+      *) printf '%s\n' "$out" | grep -F -- "$text" ;;
+    esac > /dev/null || why="$why; missing \"$text\""
+  done <<< "$texts"
+  if [ -z "$why" ]; then
+    echo "PASS  $name (exit $rc)"
+    pass=$((pass + 1))
+  else
+    echo "FAIL  $name — ${why#; }:"
+    printf '%s\n' "$out" | sed 's/^/        /'
+    fail=$((fail + 1))
+  fi
+}
+
+# fixture_status — what git sees in the fixture, ignored files included.
+fixture_status() {
+  git -C "$fx" status --porcelain --untracked-files=all --ignored
+}
+
 # rewrite_constraint REGEX REPLACEMENT — edit one line of the fixture's
 # constraints.yaml; aborts unless exactly one line matched.
 rewrite_constraint() {
@@ -104,8 +134,9 @@ git commit --quiet -am "chore: point the fixture at its own pin" || exit 1
 
 # ── 0. Clean tree, then a clean C++ file ───────────────────────
 expect_accept "all guards (clean tree, no C++ yet)" make -s check
-mkdir -p cxx/src
+mkdir -p cxx/src cxx/test
 printf 'int add(int a, int b) { return a + b; }\n\nint main() { return add(1, 2); }\n' > cxx/src/clean.cpp
+echo "// The unit test of clean.cpp." > cxx/test/clean_test.cpp
 expect_accept "format --fix (rewrites in place)" make -s fmt
 expect_accept "all guards (clean tree with a legal C++ file)" make -s check
 
@@ -589,6 +620,9 @@ rm -f .hpc.names
 
 # ── Oracle job on stub tools ───────────────────────────────────
 . "$repo_root/scripts/selftest/oracle-job.sh" || { echo "FATAL: the oracle job cases did not run" >&2; exit 1; }
+
+# ── Test pairing ───────────────────────────────────────────────
+. "$repo_root/scripts/selftest/test-pairing.sh" || { echo "FATAL: the test pairing cases did not run" >&2; exit 1; }
 
 # ── C++ unit tests ─────────────────────────────────────────────
 . "$repo_root/scripts/selftest/unit-tests.sh" || { echo "FATAL: the unit test cases did not run" >&2; exit 1; }

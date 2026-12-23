@@ -4,35 +4,15 @@
 #
 # Sourced by scripts/test-guardrails.sh, not run by hand: uses its $tmp, $fx,
 # $repo_root, counters and helpers, and leaves the fixture as it found it.
-# Names defined here start with unit_, except in expect_unit, which reuses the
-# scratch variables of the main script's expect_ helpers.
+# Names defined here start with unit_, plus expect_unit.
 
 unset CXX # so that the default compiler is what the cases use
 ulimit -c 0 # with core dumps on, the abort in U8 leaves a file "core" in the fixture
 
-# expect_unit NAME STATUS TEXTS [VAR=VALUE...] — the script must exit with STATUS
-# and print every line of TEXTS: as a whole line after "=", else as a substring.
+# expect_unit NAME STATUS TEXTS [VAR=VALUE...] — expect_exact on the script, run
+# with these variables set.
 expect_unit() {
-  name="unit tests: $1" want_rc="$2" texts="$3"
-  shift 3
-  out=$(env "$@" bash scripts/guards/run-tests.sh 2>&1)
-  rc=$?
-  why=""
-  [ "$rc" -eq "$want_rc" ] || why="exit $rc, expected $want_rc"
-  while IFS= read -r text; do
-    case "$text" in
-      =*) printf '%s\n' "$out" | grep -xF -- "${text#=}" ;;
-      *) printf '%s\n' "$out" | grep -F -- "$text" ;;
-    esac > /dev/null || why="$why; missing \"$text\""
-  done <<< "$texts"
-  if [ -z "$why" ]; then
-    echo "PASS  $name (exit $rc)"
-    pass=$((pass + 1))
-  else
-    echo "FAIL  $name — ${why#; }:"
-    printf '%s\n' "$out" | sed 's/^/        /'
-    fail=$((fail + 1))
-  fi
+  expect_exact "unit tests: $1" "$2" "$3" env "${@:4}" bash scripts/guards/run-tests.sh
 }
 
 # unit_fresh — cxx/test holds the real header alone.
@@ -46,11 +26,8 @@ unit_test() {
   { echo '#include "check.hpp"' && cat; } > "cxx/test/$1"
 }
 
-unit_status() {
-  git -C "$fx" status --porcelain --untracked-files=all --ignored
-}
-
-unit_found=$(unit_status)
+unit_found=$(fixture_status)
+mv cxx/test/clean_test.cpp "$tmp/" # the cases empty cxx/test
 
 # ── Without a source file ──────────────────────────────────────
 mv cxx/src/clean.cpp "$tmp/clean.cpp"
@@ -255,13 +232,13 @@ TEST(probe) {
 }
 TEST(wanted) { CHECK(std::getenv("UNIT_FAIL") == nullptr); }
 CPP
-unit_before=$(unit_status)
+unit_before=$(fixture_status)
 export PROBE_REPO="$fx" PROBE_OUT="$tmp/probe"
 expect_unit "U13 a passing run looks at the repository" 0 "=2 tests, 0 failed"
 expect_accept "unit tests: U13 nothing there during the run" test "$(cat "$PROBE_OUT")" = "$unit_before"
-expect_accept "unit tests: U13 nothing there after it" test "$(unit_status)" = "$unit_before"
+expect_accept "unit tests: U13 nothing there after it" test "$(fixture_status)" = "$unit_before"
 expect_unit "U13 a failing run" 1 "=2 tests, 1 failed" UNIT_FAIL=1
-expect_accept "unit tests: U13 nothing there after it either" test "$(unit_status)" = "$unit_before"
+expect_accept "unit tests: U13 nothing there after it either" test "$(fixture_status)" = "$unit_before"
 
 unit_fresh
 unit_test tmpdir_test.cpp << 'CPP'
@@ -276,5 +253,5 @@ expect_accept "unit tests: U18 TMPDIR is empty after it" test -z "$(ls -A "$unit
 expect_unit "U18 a failing run" 1 "=2 tests, 1 failed" TMPDIR="$unit_tmpdir" UNIT_FAIL=1
 expect_accept "unit tests: U18 TMPDIR is empty after it too" test -z "$(ls -A "$unit_tmpdir")"
 
-rm -rf cxx/test
-expect_accept "unit tests: the fixture is as it was" test "$(unit_status)" = "$unit_found"
+rm -rf cxx/test && mkdir cxx/test && mv "$tmp/clean_test.cpp" cxx/test/
+expect_accept "unit tests: the fixture is as it was" test "$(fixture_status)" = "$unit_found"
