@@ -55,10 +55,10 @@ Minimal mergeable slice: atomic - 两个忽略类缺任何一个，冒烟对拍�
 
 落地顺序：本组在第 9 组（MPI 运行方式）之后落地，见本文件开头的约定。
 
-- [ ] 5.1 `constraints.yaml` 的 `stack.tools.netcdf4` 固定 Python netCDF4 模块的版本；守卫自测通过这个固定版本生成合成的 NetCDF 夹具并运行比对器。验证：`make test-guardrails` 在没有系统级 netCDF4 的机器上也能运行这些用例
-- [ ] 5.2 `compare-runs.py`：`.nc` 文件按内容比对（维度，变量的名字、类型、形状、属性、数据，全局属性），只放过 `build_user`、`build_host`、`build_date` 的值；模块只在遇到 `.nc` 文件时加载。验证：夹具用例“只有三个属性的值不同通过”“变量数据不同被拒”“其它全局属性不同被拒”“维度或变量集合不同被拒”“参考侧读不出来得退出码 2、候选侧读不出来被拒”通过
-- [ ] 5.3 `AGENTS.md` 的 Stack 表与 `constraints.yaml` 的工具清单记录 netCDF4；`CONTEXT.md` 的 Public Interfaces 表增加 NetCDF 文件一行（按内容比对，只放过三个构建身份属性），Core Invariants 第一条同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 的不变量与接口表同时写有标准输出全文、NetCDF 内容和其余文件逐字节三条规则
-- [ ] 5.4 集群证据：`make compare`（冒烟实验）结论为 `PASS`，证明新增的 `.nc` 规则没有破坏已有的对拍。冒烟实验不产生 `.nc` 文件；`.nc` 文件的真实对拍是任务 7.4
+- [x] 5.1 `constraints.yaml` 的 `stack.tools.netcdf4` 固定 Python netCDF4 模块的版本；守卫自测通过这个固定版本生成合成的 NetCDF 夹具并运行比对器。验证：`make test-guardrails` 在没有系统级 netCDF4 的机器上也能运行这些用例
+- [x] 5.2 `compare-runs.py`：`.nc` 文件按内容比对（维度，变量的名字、类型、形状、属性、数据，全局属性），只放过 `build_user`、`build_host`、`build_date` 的值；模块只在遇到 `.nc` 文件时加载。验证：夹具用例“只有三个属性的值不同通过”“变量数据不同被拒”“其它全局属性不同被拒”“维度或变量集合不同被拒”“参考侧读不出来得退出码 2、候选侧读不出来被拒”通过
+- [x] 5.3 `AGENTS.md` 的 Stack 表与 `constraints.yaml` 的工具清单记录 netCDF4；`CONTEXT.md` 的 Public Interfaces 表增加 NetCDF 文件一行（按内容比对，只放过三个构建身份属性），Core Invariants 第一条同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 的不变量与接口表同时写有标准输出全文、NetCDF 内容和其余文件逐字节三条规则
+- [x] 5.4 集群证据：`make compare`（冒烟实验）结论为 `PASS`，证明新增的 `.nc` 规则没有破坏已有的对拍。冒烟实验不产生 `.nc` 文件；`.nc` 文件的真实对拍是任务 7.4
 
 Suggested fixture level: expanded - 新增一种文件格式的读取和判定规则
 Minimal mergeable slice: atomic - 内容比对的规则要靠固定版本的模块生成夹具才能自测，二者分开合并，要么规则没有测试，要么固定的版本没有使用者

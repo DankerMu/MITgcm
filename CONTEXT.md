@@ -26,7 +26,7 @@ Canonical terms and their prohibited aliases live in `openspec/glossary.md`. Rea
 
 ## Core Invariants
 
-- For every experiment in scope, candidate and reference run trees have the same regular files by relative path, excluding `.gitignore` and `prepare_run.log`. Skip symlinks. Compare each file byte for byte by default. Compare all lines of standard output and error, allowing only timing and build identity values to differ in matching fields at the same position.
+- For every experiment in scope, candidate and reference run trees have the same regular files by relative path, excluding `.gitignore` and `prepare_run.log`. Skip symlinks. Compare each file byte for byte by default. Compare all lines of standard output and error, allowing only timing and build identity values to differ in matching fields at the same position. Compare NetCDF content exactly except for the values of three required root attributes, `build_user`, `build_host` and `build_date`.
 - The reference output comes from the oracle pin, built and run on the same cluster node class and in the same job as the candidate. `verification/*/results/output.txt` is not the standard answer.
 - Kernel numerics do not change. Fortran under `model/`, `eesupp/`, `pkg/` and everything under `verification/` stays byte-identical to the oracle pin, except allowlisted interop glue.
 - The model is never built or run on the local machine, and a verdict is always bound to a commit.
@@ -43,6 +43,7 @@ Canonical terms and their prohibited aliases live in `openspec/glossary.md`. Rea
 | Runtime input files (`data`, `data.pkg`, `eedata`, package namelists, binary inputs) | `verification/<experiment>/input/` | read unchanged by the hybrid build | `make compare` |
 | Compile-time configuration (`SIZE.h`, CPP option headers, `packages.conf`) | `verification/<experiment>/code/` | honored unchanged | `make compare` |
 | Standard output and error (`output.txt`, `STDOUT.*`, `STDERR.*`, `stderr.txt`) | reference output | full text including `%MON`, except timing and build identity values | `make compare` |
+| NetCDF files (`.nc`) | reference output | same dimensions, variables, types, shapes, attributes and data. Only the values of the required root attributes `build_user`, `build_host` and `build_date` may differ | `make compare` |
 | Regular files throughout the run tree | reference output | byte-identical by default, with the exceptions in Core Invariants | `make compare` |
 | `tools/genmake2`, optfiles, `verification/testreport` | upstream | keep working for pure-Fortran and adjoint builds | review-only: no command covers them yet |
 

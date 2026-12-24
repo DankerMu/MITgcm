@@ -378,12 +378,11 @@ rm "$tmp/"{ref,cand}/*.{data,meta}
 touch "$tmp/"{ref,cand}/{.gitignore,diagnostic}
 ln -s diagnostic "$tmp/ref/link.nc"
 expect_compare "no reference state" 2 "no .data/.meta/.nc state files"
-touch "$tmp/cand/nest/only.nc"
-expect_compare "only the candidate has state" 2 "no .data/.meta/.nc state files"
-mv "$tmp/cand/nest/only.nc" "$tmp/ref/nest/only.nc"
-expect_compare "only the reference has state" 1 "nest/only.nc  file missing from the candidate run"
-rm "$tmp/ref/nest/only.nc"
-for file in nest/only.data nest/only.meta nest/only.nc; do
+# The NetCDF-only and asymmetric state cases need valid files on disk.
+nc_version=$(uv run --no-project --quiet python scripts/guards/constraint.py stack.tools.netcdf4) || exit 1
+expect_accept "compare: NetCDF content, required attributes and read failures" \
+  uv run --no-project --isolated --quiet --with "netCDF4==$nc_version" -- python scripts/selftest/netcdf.py "$nc_version"
+for file in nest/only.data nest/only.meta; do
   echo a > "$tmp/ref/$file"
   echo a > "$tmp/cand/$file"
   expect_compare "$file alone" 0 "=compare: 2 monitor lines and 3 files identical."
