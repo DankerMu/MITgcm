@@ -3,22 +3,37 @@
 
 usage: compare-runs.py single <reference-run-dir> <candidate-run-dir>
 
-Compare regular files by relative path and byte content, except that the
-top-level output.txt contributes only its %MON lines. Skip input symlinks.
+Compare regular files by relative path and byte content. In standard output
+and error, compare every line except for timing and build identity values.
 The reference must contain both monitor statistics and model state.
 
 exit 0  identical      exit 1  the runs differ      exit 2  unable to compare
 """
+from itertools import zip_longest
 import os
+import re
 import stat
 import sys
 
 STDOUT_NAME = "output.txt"
-MONITOR_TAG = "%MON"
+MONITOR_TAG = b"%MON"
 STATE_SUFFIXES = (".data", ".meta", ".nc")
 # Checkout metadata and the harness's own preparation log are not model output.
 EXCLUDED = (".gitignore", "prepare_run.log")
 MAX_REPORTED = 20
+
+# print.F, timers.F and eeintro_msg.F supply the prefix, labels and padding.
+# Capture everything that must stay fixed, including the final line break.
+VARIABLE_LINE = re.compile(
+    rb"(\(PID\.TID [0-9]{4}\.[0-9]{4}\) )"
+    rb"(?:( {10}User time:| {8}System time:| {4}Wall clock time:) +"
+    rb"[+-]?[0-9]+(?:\.[0-9]*)?(?:E[+-][0-9]+)?"
+    rb"|(// Build (?:user|host): {8})[A-Za-z0-9_.-]+"
+    rb"|(// Build date: {8})(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) "
+    rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?: [1-9]|[12][0-9]|3[01]) "
+    rb"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] (?:[AP]M )?[A-Z]+ [0-9]{4})"
+    rb"(\n?)"
+)
 
 
 def classify(run_dir):
@@ -44,10 +59,32 @@ def classify(run_dir):
     return files
 
 
-def monitor_lines(run_dir):
-    path = os.path.join(run_dir, STDOUT_NAME)
-    with open(path, encoding="utf-8", errors="surrogateescape") as handle:
-        return [line.rstrip("\n") for line in handle if MONITOR_TAG in line]
+def is_stream(name):
+    base = os.path.basename(name)
+    return base in (STDOUT_NAME, "stderr.txt") or base.startswith(("STDOUT.", "STDERR."))
+
+
+def same_line(left, right):
+    if left == right:
+        return True
+    if left is None or right is None:
+        return False
+    a = VARIABLE_LINE.fullmatch(left)
+    b = VARIABLE_LINE.fullmatch(right)
+    return a is not None and b is not None and a.groups() == b.groups()
+
+
+def line_text(line):
+    return "<EOF>" if line is None else repr(line)
+
+
+def stream_differences(name, left, right):
+    # Binary lines preserve invalid bytes, line endings and a missing last newline.
+    with open(left, "rb") as a, open(right, "rb") as b:
+        for number, (expected, actual) in enumerate(zip_longest(a, b), 1):
+            if not same_line(expected, actual):
+                yield (f"{name}  line {number} differs: expected {line_text(expected)}, "
+                       f"got {line_text(actual)}")
 
 
 def same_bytes(left, right):
@@ -67,47 +104,52 @@ def fail_usage(message):
     return 2
 
 
+def differences(ref_dir, cand_dir, reference, candidate, paired):
+    for name in sorted(reference - candidate):
+        yield f"{name}  file missing from the candidate run"
+    for name in sorted(candidate - reference):
+        yield f"{name}  file missing from the reference run"
+    for name in sorted(paired):
+        left, right = os.path.join(ref_dir, name), os.path.join(cand_dir, name)
+        if is_stream(name):
+            yield from stream_differences(name, left, right)
+        elif not same_bytes(left, right):
+            yield f"{name}  file differs byte-for-byte"
+
+
 def compare_runs(ref_dir, cand_dir):
     reference = classify(ref_dir)
     candidate = classify(cand_dir)
     if STDOUT_NAME not in reference:
         return fail_usage(f'reference run has no {STDOUT_NAME}: "{ref_dir}"')
-    ref_mon = monitor_lines(ref_dir)
+    with open(os.path.join(ref_dir, STDOUT_NAME), "rb") as output:
+        ref_mon = sum(MONITOR_TAG in line for line in output)
     if not ref_mon:
-        return fail_usage(f'reference {STDOUT_NAME} has no "{MONITOR_TAG}" lines — nothing would be compared')
+        return fail_usage(f'reference {STDOUT_NAME} has no "{MONITOR_TAG.decode()}" lines — nothing would be compared')
     if not any(name.endswith(STATE_SUFFIXES) for name in reference):
         return fail_usage("reference run has no .data/.meta/.nc state files — nothing would be compared")
 
     violations = []
     paired = reference & candidate
-    if STDOUT_NAME in paired:
-        cand_mon = monitor_lines(cand_dir)
-        if len(ref_mon) != len(cand_mon):
-            violations.append(f'{STDOUT_NAME}  monitor line count: expected "{len(ref_mon)}", got "{len(cand_mon)}"')
-        for index, (expected, actual) in enumerate(zip(ref_mon, cand_mon), 1):
-            if expected != actual:
-                violations.append(f'{STDOUT_NAME}  monitor line {index} differs: expected "{expected}", got "{actual}"')
-    for name in sorted(reference - candidate):
-        violations.append(f"{name}  file missing from the candidate run")
-    for name in sorted(candidate - reference):
-        violations.append(f"{name}  file missing from the reference run")
-    for name in sorted(paired - {STDOUT_NAME}):
-        if not same_bytes(os.path.join(ref_dir, name), os.path.join(cand_dir, name)):
-            violations.append(f"{name}  file differs byte-for-byte")
+    count = 0
+    for violation in differences(ref_dir, cand_dir, reference, candidate, paired):
+        count += 1
+        if count <= MAX_REPORTED:
+            violations.append(violation)
 
     # job.sh checks these two messages together with the exit status.
-    if violations:
-        print(f"compare: candidate does not reproduce the reference ({len(violations)} differences): "
+    if count:
+        print(f"compare: candidate does not reproduce the reference ({count} differences): "
               f"{len(paired)} files compared", file=sys.stderr)
-        for line in violations[:MAX_REPORTED]:
+        for line in violations:
             print(f"  {line}", file=sys.stderr)
-        if len(violations) > MAX_REPORTED:
-            print(f"  ... and {len(violations) - MAX_REPORTED} more", file=sys.stderr)
+        if count > MAX_REPORTED:
+            print(f"  ... and {count - MAX_REPORTED} more", file=sys.stderr)
         print("  fix: correct the candidate. Never edit the reference, the pin or this comparator to get green.",
               file=sys.stderr)
         return 1
 
-    print(f"compare: {len(ref_mon)} monitor lines and {len(paired)} files identical.")
+    print(f"compare: {ref_mon} monitor lines and {len(paired)} files identical.")
     return 0
 
 

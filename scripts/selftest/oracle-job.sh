@@ -73,7 +73,7 @@ STUB
 # subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
-echo "ran in $PWD"
+echo "ran in ${PWD##*/}" # checkout paths differ between jobs
 echo "%MON eta_max = $(cat data)"
 [ ! -f prepared.log ] || echo "%MON prepared = $(cat prepared.log)"
 cat data > Eta.0000000010.data
@@ -326,7 +326,7 @@ expect_job "J10 reference cached, only the candidate built" 0 PASS "reproduces p
 expect_job "J10 same candidate once more, only the candidate rebuilt" 0 PASS "reproduces pin" cand \
   "$job_cached" run_job compare "$job_same"
 expect_job "J5 candidate with another output" 1 FAIL "candidate $job_different differs from pin $job_pin" cand \
-  "monitor line 1 differs: expected \"%MON eta_max = 1.25\", got \"%MON eta_max = 1.26\"
+  "output.txt  line 2 differs: expected b'%MON eta_max = 1.25\n', got b'%MON eta_max = 1.26\n'
 Eta.0000000010.data  file differs byte-for-byte" run_job compare "$job_different"
 expect_accept "job: J13 verdict of the previous candidate kept" grep -qx PASS "$job_kept"
 # The comparator reaches no conclusion, whatever its exit status. C2 is the real one
@@ -388,7 +388,8 @@ expect_job "J12 candidate with a pipe" 2 ERROR \
   "exp1: the comparator could not compare the runs" cand \
   "not a regular file: pipe" run_job compare "$job_pipe"
 expect_job "J14 prepare_run changes the output" 1 FAIL "candidate $job_prepare differs from pin $job_pin" cand \
-  "monitor line count: expected \"1\", got \"2\"" run_job compare "$job_prepare"
+  "output.txt  line 3 differs:
+%MON prepared = 7" run_job compare "$job_prepare"
 job_missing=1234567890123456789012345678901234567890
 expect_job "L14 candidate not in the repository" 2 ERROR "could not check out the candidate $job_missing" "" \
   "!has no code/ and input/ directory" run_job compare "$job_missing"

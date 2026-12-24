@@ -44,9 +44,9 @@ Minimal mergeable slice: atomic - 遍历方式和默认规则是同一处判断�
 
 ## 4. 比对器：标准输出与标准错误全文比对
 
-- [ ] 4.1 `compare-runs.py`：`output.txt`、`STDOUT.*`、`STDERR.*`、`stderr.txt` 逐行比对；计时统计与构建身份两个忽略类的模式写死；一侧是忽略类的行，另一侧同一位置必须是同一类。验证：夹具用例“只有计时不同通过”“只有构建身份不同通过”“一条消息文字不同被拒”“一个 `%MON` 数字不同被拒”“行数不同被拒”“忽略类的行只在一侧被拒”“标准错误多一条警告被拒”通过
-- [ ] 4.2 集群证据：`make compare REV=<锁定版本>`（锁定版本重新构建后与参考输出比对）与 `make compare`（当前提交）结论都是 `PASS`。出现两个忽略类之外的差异时停下，把差异类别报给所有者，不扩充模式
-- [ ] 4.3 `AGENTS.md` 已知盲区里“只比对 `%MON` 行”一条改为事实；`CONTEXT.md` 的 Core Invariants 第一条与 Public Interfaces 表里“STDOUT monitor statistics”一行改为“标准输出与标准错误全文，只放过计时统计和构建身份两个忽略类”。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 里不再有“只比 `%MON` 行”的表述
+- [x] 4.1 `compare-runs.py`：`output.txt`、`STDOUT.*`、`STDERR.*`、`stderr.txt` 逐行比对；计时统计与构建身份两个忽略类的模式写死；一侧是忽略类的行，另一侧同一位置必须是同一类。验证：夹具用例“只有计时不同通过”“只有构建身份不同通过”“一条消息文字不同被拒”“一个 `%MON` 数字不同被拒”“行数不同被拒”“忽略类的行只在一侧被拒”“标准错误多一条警告被拒”通过
+- [x] 4.2 集群证据：`make compare REV=<锁定版本>`（锁定版本重新构建后与参考输出比对）与 `make compare`（当前提交）结论都是 `PASS`。出现两个忽略类之外的差异时停下，把差异类别报给所有者，不扩充模式
+- [x] 4.3 `AGENTS.md` 已知盲区里“只比对 `%MON` 行”一条改为事实；`CONTEXT.md` 的 Core Invariants 第一条与 Public Interfaces 表里“STDOUT monitor statistics”一行改为“标准输出与标准错误全文，只放过计时统计和构建身份两个忽略类”。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 里不再有“只比 `%MON` 行”的表述
 
 Suggested fixture level: expanded - 改变比对器对标准输出和标准错误的判定语义
 Minimal mergeable slice: atomic - 两个忽略类缺任何一个，冒烟对拍都会因为计时或构建日期而不通过

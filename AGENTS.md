@@ -309,7 +309,7 @@ Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.
 
 ### Known blind spots (handed to review)
 
-- Compare covers only the experiments run, single process, no MPI or threads. It skips symlinks and compares only the exact `%MON` lines of the root `output.txt`. The file count includes that file.
+- Compare covers only the experiments run, single process, no MPI or threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.
