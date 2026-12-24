@@ -96,4 +96,5 @@ failed_run_job no_marker STDOUT.0002
 failed_run_job no_rank STDOUT.0005
 failed_run_job late_mpi "exit 19"
 job_runmode=single
+failed_run_job missing_end "no normal end in output.txt"
 failed_run_job late_exit "exit 17"

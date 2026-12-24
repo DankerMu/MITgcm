@@ -86,6 +86,7 @@ if [ -f crash ]; then
   echo "fixture crash" >&2
   exit 1
 fi
+if [ -f missing_end ]; then exit 0; fi
 echo "PROGRAM MAIN: Execution ended Normally"
 if [ -f late_exit ]; then exit 17; fi
 FAKE
