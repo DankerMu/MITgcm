@@ -355,6 +355,15 @@ inexact_job "C11 identical, before other text" "compare: 1 monitor lines and 2 s
 inexact_job "C12 identical, no full stop" "compare: 1 monitor lines and 2 state files identical!"
 inexact_job "C13 identical, monitor line count empty" "compare:  monitor lines and 2 state files identical."
 inexact_job "C14 identical, state file count empty" "compare: 1 monitor lines and  state files identical."
+# A warning may precede the last line. Neither conclusion is valid on exit 2.
+job_text="compare: 12 monitor lines and 34 state files identical."
+expect_job "C15 identical on the last line after a warning" 0 PASS \
+  "candidate $job_same reproduces pin $job_pin — $job_text" cand "stand-in: a warning
+$job_text" stand_in_job "print('stand-in: a warning\n$job_text')"
+expect_job "C16 differences, but exit 2" 2 ERROR "$job_undecided" cand "$job_headline (1 differences):" \
+  stand_in_job "print('$job_headline (1 differences):'); raise SystemExit(2)"
+expect_job "C17 identical, but exit 2" 2 ERROR "$job_undecided" cand "$job_text" \
+  stand_in_job "print('$job_text'); raise SystemExit(2)"
 expect_job "J6 candidate does not build" 1 FAIL "the candidate build or run failed" cand \
   "build failed in
 stub make: broken.F does not compile" run_job compare "$job_broken"
