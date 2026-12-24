@@ -185,9 +185,9 @@ Minimal mergeable slice: 任务 16.1 的文件命名与布局守卫先合并。�
 
 ## 17. C++ 质量门槛：CodeQL
 
-- [ ] 17.1 前置关口：确认 fork 上运行 CodeQL 是否需要改仓库设置；需要时请所有者操作。设置到位之前不做本组后面的任务。验证：确认的结果和所有者的操作记录在 PR 里
-- [ ] 17.2 CI 里新增 CodeQL 作业：只分析 `cxx/`，构建步骤用单元测试的编译，有任何结果即失败，接入 `All checks passed`；`cxx/` 下没有任何 `.cpp` 编译单元时作业照常运行、不启动分析、报告 0 个文件并以成功结束，不是被跳过。验证：三次真实的 CI 运行，链接写进 PR：本 PR 的分支（没有编译单元）作业成功并报告 0 个文件；一个永不合并的分支放入干净的 `cxx/src/<名字>.cpp` 及其测试，作业成功且报告的文件数大于 0；另一个永不合并的分支放入 CodeQL 能识别的缺陷，作业失败
-- [ ] 17.3 `constraints.yaml` 删除 `sast` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
+- [x] 17.1 前置关口：确认 fork 上运行 CodeQL 是否需要改仓库设置；需要时请所有者操作。设置到位之前不做本组后面的任务。验证：确认的结果和所有者的操作记录在 PR 里
+- [x] 17.2 CI 里新增 CodeQL 作业：只分析 `cxx/`，构建步骤用单元测试的编译，有任何结果即失败，接入 `All checks passed`；`cxx/` 下没有任何 `.cpp` 编译单元时作业照常运行、不启动分析、报告 0 个文件并以成功结束，不是被跳过。验证：三次真实的 CI 运行，链接写进 PR：本 PR 的分支（没有编译单元）作业成功并报告 0 个文件；一个永不合并的分支放入干净的 `cxx/src/<名字>.cpp` 及其测试，作业成功且报告的文件数大于 0；另一个永不合并的分支放入 CodeQL 能识别的缺陷，作业失败
+- [x] 17.3 `constraints.yaml` 删除 `sast` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
 Suggested fixture level: compact - CI 配置，不改产品代码
 Minimal mergeable slice: atomic - 作业和它的失败判据分开合并，就没有阻塞效果；任务 17.1 只确认仓库设置，不产生可合并的改动

@@ -17,11 +17,6 @@ strictness_profile:
   chosen_by_user: true
   scope: "fork-owned files (C++ root, scripts, hooks, control plane); upstream-owned trees are exempt, see exemptions"
   downgrades:
-    - control: sast
-      profile_default: "Semgrep or CodeQL plus clang-tidy, CI block"
-      chosen: "cppcheck only (scripts/guards/check-static.sh)"
-      trigger: "the first C++ build target lands in the repository"
-      reason: "clang-tidy and CodeQL need a compile database or a buildable target"
     - control: release_pipeline
       profile_default: automated
       chosen: deferred
