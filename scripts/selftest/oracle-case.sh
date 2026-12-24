@@ -67,6 +67,24 @@ expect_item "reference connection dropped" 2 "re-run '$item_retry'" STUB_ACTION=
 expect_item "retry preparation" 0 "=oracle: $item_ref is ready" bash "$hpc" ref exp1
 expect_accept "oracle case: retry did not rebuild" test ! -s "$JOB_BUILDS"
 
+# SSH or the login shell can exit before job.sh records anything.
+missing_receipt() {
+  local label="$1" code="$2" message="oracle: cannot prepare NetCDF Fortran on the login node"
+  shift 2
+  expect_item "$label" 2 "=$message" STUB_PREFLIGHT="$code" bash "$hpc" "$@"
+  expect_accept "$label hides the previous record" test "$out" = "$message"
+  expect_accept "$label never submitted" test ! -s "$item_calls"
+}
+for prior in PASS FAIL; do
+  printf '%s\nprevious comparison\n' "$prior" > "$item_pin/verdict"
+  missing_receipt "early SSH exit over $prior" 2 compare exp1 "$job_pin"
+done
+missing_receipt "missing success receipt" 0 compare exp1 "$job_pin"
+nc_preparation="$item_dir/references/exp1/input/single/$job_pin/preparation"
+printf 'unavailable\nprevious preparation\n' > "$nc_preparation"
+missing_receipt "early reference exit" 2 ref exp1
+expect_item "early reference preserved comparison" 1 "=oracle: FAIL — previous comparison" bash "$hpc" result exp1 "$job_pin"
+
 # Each comparison and its readback must name the exact same item and outcome.
 item_reference=$job_pin
 compare_item() {
@@ -104,6 +122,22 @@ $package checksum" make -s compare-result
     expect_accept "$package no stale log" test "${out#*PASS}" = "$out"
     mv "$tmp/saved.deb" "$archive"
     expect_item "$package recovered" 0 "$item_pass" make -s compare
+    cp "$archive" "$tmp/queued.deb"
+    : > "$JOB_BUILDS"
+    expect_item "$package damaged after reference submission" 2 "$package checksum" STUB_ACTION="$package" bash "$hpc" ref exp1
+    expect_accept "$package reference submitted" test -s "$item_calls"
+    expect_accept "$package unavailable on compute" grep -Fxq unavailable "$nc_preparation"
+    expect_item "$package queued reference preserved comparison" 0 "$item_pass" make -s compare-result
+    expect_item "$package preserved pin verdict" 1 "=oracle: FAIL — previous comparison" bash "$hpc" result exp1 "$job_pin"
+    cp "$tmp/queued.deb" "$archive"
+    nc_error="oracle: ERROR
+files=0 — NetCDF Fortran: $package checksum"
+    expect_item "$package damaged after comparison submission" 2 "$nc_error" STUB_ACTION="$package" bash "$hpc" compare exp1
+    expect_accept "$package comparison submitted" test -s "$item_calls"
+    expect_accept "$package refused before either build" test ! -s "$JOB_BUILDS"
+    expect_item "$package queued error readback" 2 "$nc_error" make -s compare-result
+    mv "$tmp/queued.deb" "$archive"
+    expect_item "$package restored after submission" 0 "$item_pass" make -s compare
   done
 done
 for nc_prefix in "$item_dir"/netcdf-fortran/*/prefix; do

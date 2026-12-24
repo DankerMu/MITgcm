@@ -194,6 +194,9 @@ finish() {
     echo "oracle: $reference is ready"
     exit 0
   fi
+  if [ "${1:-}" = 2 ] && [ "$status" != ERROR ]; then
+    die "NetCDF Fortran preparation error record unavailable"
+  fi
   [ -n "$detail" ] || status=""
   if [ "$mode" = result ] && [ -n "$status" ]; then
     print_log "tail -n 25"
@@ -276,12 +279,14 @@ nc_lib=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256) 
 ssh_do "cat > '$jobdir/netcdf-fortran.py'" < "$ROOT/scripts/oracle/netcdf-fortran.py" > /dev/null ||
   die "cannot upload the NetCDF Fortran installer"
 job="'$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'"
-# Pins are data, never shell syntax. Use the job's record writer on both nodes.
-printf '%s %s %s\n' "$nc_version" "$nc_dev" "$nc_lib" |
-  ssh_do "cd '$remote_dir' && cat > '$jobdir/netcdf-fortran.pin' && bash $job prepare-netcdf" > /dev/null
-case $? in
-  0) ;;
-  2) finish 2 ;;
+# SSH or shell startup can return the same status as job.sh. Require this
+# invocation to acknowledge preparation or publication before using its result.
+nc_request="netcdf-$$-$RANDOM-$RANDOM"
+nc_reply=$(printf '%s %s %s\n' "$nc_version" "$nc_dev" "$nc_lib" |
+  ssh_do "cd '$remote_dir' && cat > '$jobdir/netcdf-fortran.pin' && NC_REQUEST=$nc_request bash $job prepare-netcdf")
+case "$?:${nc_reply##*$'\n'}" in
+  "0:$nc_request ready") ;;
+  "2:$nc_request published") finish 2 ;;
   *) die "cannot prepare NetCDF Fortran on the login node" ;;
 esac
 if [ "$runmode" = mpi ]; then

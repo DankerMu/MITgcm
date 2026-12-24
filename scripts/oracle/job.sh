@@ -71,6 +71,7 @@ give_up() {
   else
     verdict ERROR "$1"
   fi
+  [ "$nc_action" != prepare ] || echo "${NC_REQUEST:-} published"
   exit 2
 }
 
@@ -78,7 +79,10 @@ nc_install=$(python3 "$JOBDIR/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null
   give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
 read -r nc_version nc_key <<< "$nc_install"
 [[ $nc_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid NetCDF Fortran installation"
-[ "$nc_action" = check ] || exit 0
+if [ "$nc_action" = prepare ]; then
+  echo "${NC_REQUEST:-} ready"
+  exit 0
+fi
 export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_key/prefix"
 mkdir -p "$DIR/src"
 

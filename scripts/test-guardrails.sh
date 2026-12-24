@@ -436,6 +436,11 @@ case "${0##*/}" in
     shift
     # shellcheck disable=SC2254  # intended: STUB_DROP is a pattern
     case "$*" in ${STUB_DROP:-none}) exit 255 ;; esac
+    if [[ $* = *prepare-netcdf* && -n ${STUB_PREFLIGHT:-} ]]; then
+      echo "login7 quartz"
+      if [ "$STUB_PREFLIGHT" = 2 ]; then echo "netcdf-0-0-0 published"; else echo "netcdf-0-0-0 ready"; fi
+      exit "$STUB_PREFLIGHT"
+    fi
     cd / && USER=zoltan exec bash -c "$*"
     ;;
   hostname)
@@ -478,6 +483,10 @@ case "${0##*/}" in
       echo submitted >> "$STUB_TOOLS/submissions"
       [ "$selection" = "${STUB_NODE:+--nodelist=$STUB_NODE}" ] || exit 2
       case "${STUB_ACTION:-}" in
+        libnetcdff-dev | libnetcdff7)
+          for archive in "$2"/netcdf-fortran/*/"${STUB_ACTION}_"*.deb; do
+            echo damaged > "$archive" || exit 2
+          done ;;
         lost-module) rm "$2"/netcdf-fortran/*/prefix/include/netcdf.mod || exit 2 ;;
         skip) exit 0 ;;
         malformed) echo nonsense > "${log%/*}/preparation"; exit 0 ;;
