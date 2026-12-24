@@ -14,11 +14,16 @@ static const char *current = nullptr; // null while no test is running
 static bool current_failed = false;
 } // namespace check
 
-// TEST(name) { ... } registers one test.
+// TEST(name) { ... } registers one test in declaration order. Keep the body on
+// the file-local registrar so it cannot collide with a free function under test.
 #define TEST(name)                                                                                 \
-  static void test_##name();                                                                       \
-  static const bool registered_##name = (check::tests.push_back({#name, test_##name}), true);      \
-  static void test_##name()
+  namespace {                                                                                      \
+  struct TestCase##name {                                                                          \
+    TestCase##name() { ::check::tests.push_back({#name, test_body_##name}); }                      \
+    static void test_body_##name();                                                                \
+  } registered_##name;                                                                             \
+  }                                                                                                \
+  void TestCase##name::test_body_##name()
 
 // A CHECK that does not hold fails the current test, which runs on. The body stays in the macro:
 // the dead-code guard reports a function that only a macro calls. The line goes to stderr, which

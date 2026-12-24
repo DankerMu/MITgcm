@@ -71,6 +71,24 @@ expect_accept "unit tests: U3 the total is the last line" \
 expect_accept "unit tests: U3 through make" make -s test
 git reset --quiet -- cxx/test/first_test.cpp cxx/test/gone_test.cpp
 
+# A paired source can own test_first(). The TEST(first) bodies are local to
+# their namespaces and executables. The counter observes order and evaluation.
+unit_fresh
+echo 'int test_first() { return 7; }' > cxx/src/order.cpp
+unit_test order_test.cpp << 'CPP'
+int test_first();
+static int step = 0;
+TEST(first) { CHECK(test_first() == 7); CHECK(++step == 1); }
+namespace nested {
+TEST(first) { CHECK(++step == 2); }
+}
+TEST(last) { CHECK(++step == 3); }
+CPP
+unit_test other_test.cpp <<< 'TEST(first) { CHECK(true); }'
+expect_unit "U28 same names, source order and single evaluation" 0 "=3 tests, 0 failed
+=test: 4 tests in 2 files, all passed."
+rm -f cxx/src/order.cpp
+
 unit_fresh
 unit_test fails_test.cpp << 'CPP'
 TEST(reports) {
