@@ -259,10 +259,10 @@ git reset --quiet -- cxx/src/leak.cpp && rm -f cxx/src/leak.cpp
 make_run() {
   mkdir -p "$1"
   {
-    echo "(PID.TID 0000.0001) // Build date: $2"
+    echo "(PID.TID 0000.0001) // Build date:        Tue Nov 27 13:58:1${2} EST 2018"
     echo "(PID.TID 0000.0001) %MON dynstat_eta_max              =   1.2345678901234E-01"
     echo "(PID.TID 0000.0001) %MON dynstat_eta_min              =  -1.2345678901234E-01"
-    echo "(PID.TID 0000.0001)     Wall clock time:   $2"
+    echo "(PID.TID 0000.0001)     Wall clock time:   $2.5000000000000"
   } > "$1/output.txt"
   printf 'STATEBYTES-0123456789' > "$1/Eta.0000000010.001.001.data"
   echo " nDims = [   2 ];" > "$1/Eta.0000000010.001.001.meta"
@@ -273,8 +273,8 @@ compare="python3 scripts/oracle/compare-runs.py"
 expect_compare() {
   expect_exact "compare: $1" "$2" "$3" env LC_ALL=C $compare single "$tmp/ref" "$tmp/cand"
 }
-make_run "$tmp/ref" "run one"
-make_run "$tmp/cand" "run two"
+make_run "$tmp/ref" 1
+make_run "$tmp/cand" 2
 expect_exact "compare: mode required" 2 "usage: compare-runs.py" $compare "$tmp/ref" "$tmp/cand"
 expect_exact "compare: unknown mode" 2 "unsupported run mode" $compare other "$tmp/ref" "$tmp/cand"
 expect_compare "identical state, different timing lines" 0 "=compare: 2 monitor lines and 4 files identical."
@@ -282,24 +282,24 @@ ln -s "$tmp/ref" "$tmp/run-link"
 expect_exact "compare: run root must be a directory" 2 "not a run directory" $compare single "$tmp/run-link" "$tmp/cand"
 
 sed 's/1.2345678901234E-01$/1.2345678901235E-01/' "$tmp/ref/output.txt" > "$tmp/cand/output.txt"
-expect_compare "last digit of a monitor line" 1 "monitor line 1 differs"
+expect_compare "last digit of a monitor line" 1 "output.txt  line 2 differs"
 cp "$tmp/ref/output.txt" "$tmp/cand/output.txt"
 echo "%MON extra" >> "$tmp/cand/output.txt"
-expect_compare "additional monitor line" 1 'monitor line count: expected "2", got "3"'
+expect_compare "additional monitor line" 1 "output.txt  line 5 differs: expected <EOF>, got b'%MON extra"
 cp "$tmp/ref/output.txt" "$tmp/cand/output.txt"
 printf '%%MON value=\377\n' >> "$tmp/ref/output.txt"
 printf '%%MON value=\376\n' >> "$tmp/cand/output.txt"
-expect_compare "invalid bytes in a monitor line remain distinct" 1 "monitor line 3 differs"
-rm -rf "$tmp/ref" && make_run "$tmp/ref" "run one"
-rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
+expect_compare "invalid bytes in a monitor line remain distinct" 1 "output.txt  line 5 differs"
+rm -rf "$tmp/ref" && make_run "$tmp/ref" 1
+rm -rf "$tmp/cand" && make_run "$tmp/cand" 2
 
 printf 'STATEBYTES-0123456780' > "$tmp/cand/Eta.0000000010.001.001.data"
 expect_compare "one byte of a state file" 1 "Eta.0000000010.001.001.data  file differs byte-for-byte"
-rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
+rm -rf "$tmp/cand" && make_run "$tmp/cand" 2
 
 rm -f "$tmp/cand/Eta.0000000010.001.001.meta"
 expect_compare "state file missing" 1 "Eta.0000000010.001.001.meta  file missing from the candidate run"
-rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
+rm -rf "$tmp/cand" && make_run "$tmp/cand" 2
 
 echo "netcdf" > "$tmp/cand/diag.nc"
 expect_compare "additional file" 1 "diag.nc  file missing from the reference run
@@ -324,15 +324,16 @@ rm "$tmp/cand/a/b/网 格"
 ln -s "$tmp/ref/a/b/网 格" "$tmp/cand/a/b/网 格"
 expect_compare "a symlink cannot stand in for a file" 1 "a/b/网 格  file missing from the candidate run"
 rm -rf "$tmp/ref" "$tmp/cand"
-make_run "$tmp/ref" one
-make_run "$tmp/cand" two
+make_run "$tmp/ref" 1
+make_run "$tmp/cand" 2
 mkdir "$tmp/ref/nest" "$tmp/cand/nest"
-for file in diagnostics run.log scratch1 prepare_run.log.1 .gitignore.bak STDERR.0000 nest/output.txt; do
+for file in diagnostics run.log scratch1 prepare_run.log.1 .gitignore.bak; do
   echo left > "$tmp/ref/$file"
   echo rite > "$tmp/cand/$file"
   expect_compare "$file" 1 "$file  file differs byte-for-byte"
   rm "$tmp/ref/$file" "$tmp/cand/$file"
 done
+. "$repo_root/scripts/selftest/oracle-streams.sh" || { echo "FATAL: the stream cases did not run" >&2; exit 1; }
 for side in ref cand; do
   mkfifo "$tmp/$side/nest/fifo"
   expect_compare "ordinary pipe in $side" 2 "not a regular file: nest/fifo"

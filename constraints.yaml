@@ -354,7 +354,7 @@ refactor_contract:
     # build. testreport's default would be "-ieee" (no optimization).
     genmake_flags: ""
     execution: "verification cluster compute nodes, never the local machine"
-  compare_depth: "same relative paths recursively, excluding symlinks, .gitignore and prepare_run.log. Compare root output.txt by exact %MON lines and all other regular files byte for byte. Require reference monitor lines and at least one .data, .meta or .nc file."
+  compare_depth: "same relative paths recursively, excluding symlinks, .gitignore and prepare_run.log. Compare stdout and stderr line by line except matching timing and build identity values, other files byte for byte. Require reference monitor lines and at least one .data, .meta or .nc file."
   cutover_policy: "clean-cutover"
   cutover:
     interim: "staged dual path: the Fortran driver stays for oracle generation and adjoint builds only"
