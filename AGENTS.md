@@ -44,12 +44,12 @@ C++ takes over the execution environment (`eesupp/src`) and the driver above the
 | Model build | `tools/genmake2` + optfile, per experiment | upstream | hybrid build integration is undecided (readiness gap) |
 | Verification host | Slurm cluster, compute nodes | no CMake there | model builds, runs and comparisons stay on the cluster |
 | Test runners | `cxx/test/check.hpp` and oracle compare | C++17 | `make test` runs standalone unit tests locally and in CI. `make compare` verifies the model |
-| Linters | lizard, cppcheck | lizard 1.26.2 | complexity, duplicates, dead code, static analysis |
-| Formatter | clang-format | 23.1.8 | `.clang-format` |
+| Linters and formatter | lizard, cppcheck, clang-format | lizard 1.26.2, clang-format 23.1.8 | complexity, duplicates, dead code, static analysis, `.clang-format` |
+| NetCDF reader | Python netCDF4 | 1.7.4 | loaded for `.nc` outputs only, with isolated fixtures via `uv run` |
 
 ### Dependency policy
 
-- No package manifest or lockfile exists. Guard tools are pinned in `constraints.yaml` `stack.tools` and run through `uvx`.
+- No package manifest or lockfile exists. Guard tools are pinned in `constraints.yaml` `stack.tools` and run through `uvx` or `uv run`.
 - No third-party C++ library enters without the owner's approval (review-only). C++ builds must not need CMake on compute nodes, which lack it.
 - MPI submissions use local curl to stage the pinned Open MPI source in `refactor_contract.oracle`. The first compute job builds it under the shared work directory using GCC and gfortran. Later jobs verify and reuse it. Installation failure stops the job.
 
@@ -129,7 +129,7 @@ The oracle pin is `constraints.yaml` `refactor_contract.oracle.pin`. The referen
 - The C++ path may call and link the Fortran driver where that is reasonable (owner's decision, 2026-12-22); the PR names the driver routines it calls and why.
 - Do not add a silent fallback from the C++ driver to the Fortran driver.
 - Do not add a dual production path beyond the interim one named below.
-- Do not accept monitor-line-only parity: the state files are compared byte for byte.
+- Do not accept monitor-line-only parity. Compare NetCDF state by exact content per `CONTEXT.md`, other state files byte for byte.
 - Do not change kernel numerics. Kernel edits are interop glue only, listed in `refactor_contract.oracle.interop_allowlist`.
 - Every intentional behavior change needs a compare case and the owner's sign-off.
 
