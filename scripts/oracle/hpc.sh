@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # scripts/oracle/hpc.sh — drive the oracle on the verification cluster.
 #
-#   hpc.sh ref     [EXP]        build and run the pinned pure-Fortran reference
-#   hpc.sh compare [EXP] [REV]  build and run commit REV (default HEAD) and
-#                               compare it against the reference
-#   hpc.sh result  [EXP] [REV]  print the stored verdict of an earlier job
+#   hpc.sh ref [EXP] [INPUT] [RUNMODE]            prepare the pinned reference
+#   hpc.sh compare [EXP] [REV] [INPUT] [RUNMODE]  compare REV (default HEAD)
+#   hpc.sh result  [EXP] [REV] [INPUT] [RUNMODE]  read only this case's verdict
 #
 # The model is never built or run on the local machine. Code under test travels
 # as commits (git push over SSH into a bare repository on the cluster), so a
@@ -27,7 +26,7 @@
 #          node's `hostname -f`, if it has one; never the domain alone, since a
 #          suffix such as `.local` would match unrelated text
 #
-# exit 0  PASS    exit 1  FAIL    exit 2  the job could not be run or read
+# exit 0  PASS or reference ready   exit 1  FAIL   exit 2  unable to run or read
 set +x # under `bash -x` the trace would print every name
 set -u
 
@@ -45,8 +44,9 @@ die() {
 
 mode="${1:-}"
 case "$mode" in
-  ref | compare | result) ;;
-  *) die "usage: hpc.sh ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]" ;;
+  ref) input=${3:-input} runmode=${4:-single} ;;
+  compare | result) input=${4:-input} runmode=${5:-single} ;;
+  *) die "usage: hpc.sh {ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]} [INPUT] [RUNMODE]" ;;
 esac
 
 if [ -f "$ROOT/.hpc.env" ]; then
@@ -75,12 +75,19 @@ exp="${2:-}"
 if [ -z "$exp" ]; then
   exp=$(constraint refactor_contract.oracle.smoke_experiment) || exit 2
 fi
-printf '%s' "$exp" | grep -Eq '^[A-Za-z0-9_.+-]+$' || die "invalid experiment name \"$exp\""
+# Each component is a single directory and a literal word in an SSH command.
+check_component() {
+  local LC_ALL=C
+  case "$1" in ''|.|..|*[!A-Za-z0-9_.+-]*) die "invalid $2 name" ;; esac
+}
+check_component "$exp" experiment
+check_component "$input" input
+check_component "$runmode" "run mode"
 
 if [ "$mode" = ref ]; then
   sha="$pin"
 else
-  sha=$(git -C "$ROOT" rev-parse --verify --quiet "${3:-HEAD}^{commit}") ||
+  sha=$(git -C "$ROOT" rev-parse --verify --quiet --end-of-options "${3:-HEAD}^{commit}") ||
     die "\"${3:-HEAD}\" is not a commit"
 fi
 git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null ||
@@ -153,18 +160,48 @@ case "$remote_dir" in
 esac
 remember_names "$local_names
 $remote_names"
-jobdir="$remote_dir/jobs/$exp/input/single/$sha" # JOBDIR in job.sh
+item="$exp/$input/$runmode"
+# A requested input set or run mode can itself match a private name.
+display=$(printf '%s\n' "$item" | redact) || die "cannot redact the case"
+IFS=/ read -r show_exp show_input show_mode <<< "$display"
+args="EXP=$show_exp INPUT=$show_input RUNMODE=$show_mode"
+if [ "$mode" = ref ]; then
+  jobdir="$remote_dir/references/$item/$pin" record=preparation
+  retry="re-run 'make oracle-ref $args'"
+  reference="reference for $show_exp input=$show_input runmode=$show_mode at $pin"
+else
+  jobdir="$remote_dir/jobs/$item/$sha" record=verdict
+  retry="re-check with 'make compare-result $args REV=$sha'"
+fi
 
 finish() {
-  verdict=$(ssh_do "sed -n 1,2p '$jobdir/verdict' 2>/dev/null")
-  [ "$?" -ne 255 ] || die "the SSH connection failed while reading the verdict; re-check with 'make compare-result'"
-  status=$(printf '%s\n' "$verdict" | sed -n 1p)
-  detail=$(printf '%s\n' "$verdict" | sed -n 2p | redact) || die "cannot redact the verdict"
+  data=$(ssh_do "cat '$jobdir/$record' 2>/dev/null")
+  rc=$?
+  [ "$rc" -ne 255 ] || die "the SSH connection failed while reading the $record; $retry"
+  [ "$rc" -eq 0 ] || data=""
+  # Earlier oracle-ref jobs stored this message under the pin as if it were
+  # a comparison. Their logs repeat the same spurious PASS. Match the stored
+  # commit, since the current pin may already have moved.
+  if [ "$mode" = result ] && [ "$data" = "PASS"$'\n'"reference for $exp at $sha is ready" ]; then
+    data=""
+  fi
+  status=$(printf '%s\n' "$data" | sed -n 1p)
+  detail=$(printf '%s\n' "$data" | sed -n 2p | redact) || die "cannot redact the $record"
+  if [ "$mode" = ref ]; then
+    [ "$status" != unavailable ] || die "$reference: $detail"
+    [ "$data" = "ready"$'\n'"$item/$pin" ] && [ "$1" -eq 0 ] || die "$reference: no valid preparation record; $retry"
+    echo "oracle: $reference is ready"
+    exit 0
+  fi
+  [ -n "$detail" ] || status=""
+  if [ "$mode" = result ] && [ -n "$status" ]; then
+    print_log "tail -n 25"
+  fi
   case "$status" in
     PASS) echo "oracle: PASS — $detail"; exit 0 ;;
     FAIL) echo "oracle: FAIL — $detail" >&2; exit 1 ;;
     ERROR) echo "oracle: ERROR — $detail" >&2; exit 2 ;;
-    *) die "no verdict recorded for $exp at $sha (job still queued or running? re-check with 'make compare-result')" ;;
+    *) die "no verdict recorded for $display at $sha; $retry" ;;
   esac
 }
 
@@ -178,7 +215,6 @@ print_log() {
 }
 
 if [ "$mode" = result ]; then
-  print_log "tail -n 25"
   finish
 fi
 
@@ -216,21 +252,24 @@ git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs > /dev/null 2
 ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
 ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
   die "cannot upload job.sh (exit status $?)"
-ssh_do "cat > '$jobdir/compare-runs.py'" < "$ROOT/scripts/oracle/compare-runs.py" > /dev/null ||
-  die "cannot upload compare-runs.py (exit status $?)"
+if [ "$mode" = compare ]; then
+  ssh_do "cat > '$jobdir/compare-runs.py'" < "$ROOT/scripts/oracle/compare-runs.py" > /dev/null ||
+    die "cannot upload compare-runs.py (exit status $?)"
+fi
 
-echo "oracle: submitting $mode for $exp at ${sha:0:9} (pin ${pin:0:9}) and waiting for the job"
+echo "oracle: submitting $mode for $display at ${sha:0:9} (pin ${pin:0:9}) and waiting for the job"
 # Submitted from the work directory: the site only accepts jobs whose working
 # directory is on the scratch file system. sbatch --wait returns the job's exit,
 # so only a missing job-number line means the submission itself was rejected.
 # That line is streamed: it must reach the user even if the connection drops.
 # -a: a banner that is not UTF-8 must not make grep treat the output as binary.
-ssh_do "cd '$remote_dir' && rm -f '$jobdir/verdict' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags'" |
+ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'" |
   LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
 statuses=("${PIPESTATUS[@]}")
 if [ "${statuses[0]}" -eq 255 ]; then
-  die "the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'"
+  die "the SSH connection dropped while waiting; the job keeps running — $retry"
 fi
 [ "${statuses[1]}" -eq 0 ] || die "submission failed (exit status ${statuses[0]})"
+[ "$mode" != ref ] || finish "${statuses[0]}" # a build log may itself contain verdict words
 print_log cat
 finish

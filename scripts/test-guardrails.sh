@@ -358,9 +358,26 @@ case "${0##*/}" in
         sleep 0.2
       done
     fi
-    for arg in "$@"; do
-      case "$arg" in --output=*) log="${arg#--output=}" ;; esac
+    while [[ $1 = --* ]]; do
+      case "$1" in --output=*) log="${1#--output=}" ;; esac
+      shift
     done
+    if [[ $log = */references/* ]] && { [ -z "${STUB_TOOLS:-}" ] || [ "${STUB_ACTION:-}" = failed ]; }; then
+      prep="${log#*/references/}"
+      printf 'ready\n%s\n' "${prep%/slurm.log}" > "${log%/*}/preparation"
+      [ "${STUB_ACTION:-}" != failed ]
+      exit $?
+    fi
+    if [ -n "${STUB_TOOLS:-}" ]; then
+      echo submitted >> "$STUB_TOOLS/submissions"
+      case "${STUB_ACTION:-}" in
+        skip) exit 0 ;;
+        malformed) echo nonsense > "${log%/*}/preparation"; exit 0 ;;
+        mismatch) printf 'ready\nwrong/item\n' > "${log%/*}/preparation"; exit 0 ;;
+        drop) exit 255 ;;
+      esac
+      PATH="$STUB_TOOLS:$PATH" exec /bin/bash "$@" > "$log" 2>&1
+    fi
     dir="${log%/jobs/*}"
     {
       echo "from hidden-alias, gate.quartz.example, login7.quartz.example and login7"
@@ -449,7 +466,8 @@ printf '%s\n' "node zn1" "node zn1.quartz.example" | LC_ALL=C sort - "$tmp/names
 expect_accept "oracle names: old and new nodes are kept" diff "$tmp/names-union" .hpc.names
 expect_accept "oracle names: ignored by git" git check-ignore .hpc.names
 expect_accept "oracle names: temporary file ignored by git" git check-ignore .hpc.names.Ab12Cd
-expect_oracle "oracle output: ref mode, nothing leaks under bash -x" 0 "oracle: PASS — $detail" bash -x $hpc ref exp1
+expect_oracle "oracle output: ref mode, nothing leaks under bash -x" 0 \
+  "oracle: reference for exp1 input=input runmode=single at $(git rev-parse HEAD^) is ready" bash -x $hpc ref exp1
 
 # The reverse of the cases above: a python3 that copies its input in place of the
 # redactor (the only `python3 -c`) must make the same check find names. Only a raw
@@ -467,7 +485,7 @@ expect_oracle "oracle output: ERROR keeps exit 2" 2 "Submitted batch job 4711
 oracle: ERROR — $detail" STUB_VERDICT=ERROR STUB_SBATCH=2 bash $hpc compare exp1
 expect_oracle "oracle output: connection lost after the job was accepted" 2 \
   "Submitted batch job 4711
-oracle: the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result'" \
+oracle: the SSH connection dropped while waiting; the job keeps running — re-check with 'make compare-result EXP=exp1 INPUT=input RUNMODE=single REV=$(git rev-parse HEAD)'" \
   STUB_SBATCH=255 bash $hpc compare exp1
 # tee shows the stub what has been printed so far.
 expect_oracle "oracle output: job number printed while the job runs" 0 "Submitted batch job 4711
@@ -477,7 +495,7 @@ expect_oracle "oracle output: rejected submission" 2 "oracle: submission failed 
 expect_oracle "oracle output: git push fails" 2 \
   "oracle: git push to the cluster repository failed (exit status 128)" STUB_DROP='*receive-pack*' bash $hpc compare exp1
 expect_oracle "oracle output: connection lost before the verdict is read" 2 \
-  "oracle: the SSH connection failed while reading the verdict; re-check with 'make compare-result'" \
+  "oracle: the SSH connection failed while reading the verdict; re-check with 'make compare-result EXP=exp1 INPUT=input RUNMODE=single REV=$(git rev-parse HEAD)'" \
   STUB_DROP='*/verdict*' bash $hpc result exp1
 echo '[ -n "" ] && MITGCM_HPC_CPUS=1' >> .hpc.env
 expect_oracle "oracle output: valid .hpc.env whose last command returns non-zero" 0 \
@@ -620,6 +638,7 @@ rm -f .hpc.names
 
 # ── Oracle job on stub tools ───────────────────────────────────
 . "$repo_root/scripts/selftest/oracle-job.sh" || { echo "FATAL: the oracle job cases did not run" >&2; exit 1; }
+. "$repo_root/scripts/selftest/oracle-case.sh" || { echo "FATAL: the oracle command cases did not run" >&2; exit 1; }
 
 # ── Test pairing ───────────────────────────────────────────────
 . "$repo_root/scripts/selftest/test-pairing.sh" || { echo "FATAL: the test pairing cases did not run" >&2; exit 1; }

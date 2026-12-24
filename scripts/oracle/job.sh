@@ -2,16 +2,17 @@
 # scripts/oracle/job.sh — runs inside a Slurm job on a compute node of the
 # verification cluster. Submitted by scripts/oracle/hpc.sh; not run by hand.
 #
-# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS
+# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE
 #   DIR      oracle work directory on the cluster (layout below)
 #   EXP      experiment name under verification/
 #   PIN      oracle pin: the commit whose pure-Fortran build is the reference
-#   CAND     candidate commit
+#   CAND     candidate commit (ignored for ref)
 #   OPTFILE  file name under tools/build_options/
 #   NJOBS    parallel make jobs
 #   MODE     ref (build and run the reference) | compare (also the candidate)
 #   GENMAKE_FLAGS  extra genmake2 options, from constraints.yaml
 #                  refactor_contract.oracle.genmake_flags (may be empty)
+#   INPUT RUNMODE  input set and run mode from hpc.sh
 #
 # Reference and candidate get separate checkouts and are built and run in-tree,
 # the way verification/testreport does, on the same kind of node: the
@@ -27,27 +28,43 @@
 #                              symlinks (inputs). An entry being written is a
 #                              sibling named .tmp.XXXXXX, not a run mode.
 #   jobs/EXP/INPUT/RUNMODE/CAND/      harness, slurm.log and verdict (see hpc.sh)
+#   references/EXP/INPUT/RUNMODE/PIN/ harness, slurm.log and preparation
 set -u
 
-if [ "$#" -ne 8 ]; then
-  echo "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS" >&2
+if [ "$#" -ne 10 ]; then
+  echo "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE" >&2
   exit 2
 fi
 DIR=$1 EXP=$2 PIN=$3 CAND=$4 OPTFILE=$5 NJOBS=$6 MODE=$7 GENMAKE_FLAGS=$8
-ITEM="$EXP/input/single" # input set and run mode are fixed; hpc.sh uses the same path
-JOBDIR="$DIR/jobs/$ITEM/$CAND"
+INPUT=$9 RUNMODE=${10}
+ITEM="$EXP/$INPUT/$RUNMODE"
+identity="experiment=$EXP input=$INPUT runmode=$RUNMODE"
+case "$MODE" in
+  ref) JOBDIR="$DIR/references/$ITEM/$PIN" record=preparation ;;
+  compare) JOBDIR="$DIR/jobs/$ITEM/$CAND" record=verdict; identity="$identity candidate=$CAND" ;;
+  *) echo "oracle: unknown mode \"$MODE\"" >&2; exit 2 ;;
+esac
 mkdir -p "$DIR/src"
-rm -f "$JOBDIR/verdict"
+rm -f "$JOBDIR/$record" || exit 2
 
-# verdict STATUS DETAIL — record the outcome where hpc.sh reads it.
+# Publish the two lines together so a concurrent reader cannot see half a record.
+publish() {
+  printf '%s\n%s\n' "$1" "$2" > "$JOBDIR/$record.$$" && mv -f "$JOBDIR/$record.$$" "$JOBDIR/$record" || exit 2
+}
+files=0 # no comparison attempted yet
 verdict() {
-  printf '%s\n%s\n' "$1" "$2" > "$JOBDIR/verdict"
-  echo "oracle: $1 — $2"
+  local detail="$identity pin=$PIN files=$files — $2"
+  publish "$1" "$detail"
+  echo "oracle: $1 — $detail"
 }
 
 # give_up DETAIL — end without a judgment of the candidate.
 give_up() {
-  verdict ERROR "$1"
+  if [ "$MODE" = ref ]; then
+    publish unavailable "$1"
+  else
+    verdict ERROR "$1"
+  fi
   exit 2
 }
 
@@ -152,7 +169,8 @@ store() {
   fi
 }
 
-echo "oracle: experiment=$EXP mode=$MODE pin=$PIN candidate=$CAND genmake_flags=\"$GENMAKE_FLAGS\""
+echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
+[ "$INPUT" = input ] && [ "$RUNMODE" = single ] || give_up "unsupported input or run mode"
 
 work=$(mktemp -d "$DIR/src/job.XXXXXX") || give_up "could not create a directory for the checkouts"
 
@@ -171,27 +189,25 @@ else
 fi
 
 if [ "$MODE" = ref ]; then
-  verdict PASS "reference for $EXP at $PIN is ready"
+  publish ready "$ITEM/$PIN"
   exit 0
-fi
-if [ "$MODE" != compare ]; then
-  verdict ERROR "unknown mode \"$MODE\""
-  exit 2
 fi
 
 # ── Candidate: always a fresh checkout, build and run ──────────
 checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
 build_and_run "$work/cand" || { verdict FAIL "the candidate build or run failed"; exit 1; }
 
+files=unknown # only a successful comparison reports how many files it compared
 summary=$(python3 "$JOBDIR/compare-runs.py" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
 rc=$?
 printf '%s\n' "$summary"
 # The status alone proves nothing: python3 exits 0 on an empty file and 1 on a
 # crash. Both texts are printed by compare-runs.py; change them there and here.
 last=$(printf '%s' "$summary" | tail -1)
-identical='^compare: [0-9]+ monitor lines and [0-9]+ state files identical[.]$'
+identical='^compare: [0-9]+ monitor lines and ([0-9]+) state files identical[.]$'
 differs='^compare: candidate does not reproduce the reference'
 if [ "$rc" -eq 0 ] && [[ $last =~ $identical ]]; then
+  files=${BASH_REMATCH[1]}
   verdict PASS "$EXP: candidate $CAND reproduces pin $PIN — $last"
   exit 0
 elif [ "$rc" -eq 1 ] && printf '%s\n' "$summary" | grep -q "$differs"; then

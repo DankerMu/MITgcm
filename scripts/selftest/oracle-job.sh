@@ -174,8 +174,13 @@ job_comparator="$fx/scripts/oracle/compare-runs.py"
 # prepare_job DIR EXP PIN CAND... — the first half of submit_job.
 prepare_job() {
   job_out="$1/jobs/$2/input/single/$4"
+  job_record=verdict
+  if [ "${7-}" = ref ]; then
+    job_out="$1/references/$2/input/single/$3"
+    job_record=preparation
+  fi
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
-  rm -f "$job_out/verdict"
+  rm -f "$job_out/$job_record"
 }
 
 # submit_job DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS — prepare the job
@@ -183,7 +188,7 @@ prepare_job() {
 # arguments. /bin/bash is what its first line names: 3.2 on macOS.
 submit_job() {
   prepare_job "$@" || return 125
-  (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@")
+  (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@" input single)
 }
 
 # start_job EXP CAND — a compare job in the background; the execs make $! the
@@ -191,7 +196,7 @@ submit_job() {
 start_job() {
   prepare_job "$job_dir" "$1" "$job_pin" "$2" || exit 1
   (cd "$job_dir" && exec env PATH="$job_tools:$PATH" JOB_MEET="$job_meet" JOB_BUILDS="$job_meet/builds" \
-    /bin/bash "$fx/scripts/oracle/job.sh" "$job_dir" "$1" "$job_pin" "$2" fixture_a 2 compare "") \
+    /bin/bash "$fx/scripts/oracle/job.sh" "$job_dir" "$1" "$job_pin" "$2" fixture_a 2 compare "" input single) \
     > "$job_meet/$1-$2.log" 2>&1 &
 }
 
@@ -246,9 +251,13 @@ expect_job() {
   if [ "$want_verdict" = none ]; then
     [ ! -e "$job_out/verdict" ] || why="$why; a verdict was recorded"
   else
-    got=$(sed -n 1p "$job_out/verdict" 2>&1)
+    if [ "$job_record" = preparation ]; then
+      [ ! -e "$job_out/verdict" ] || why="$why; preparation wrote a verdict"
+      [[ $out != *PASS* && $out != *FAIL* && $out != *ERROR* ]] || why="$why; preparation printed a verdict"
+    fi
+    got=$(sed -n 1p "$job_out/$job_record" 2>&1)
     [ "$got" = "$want_verdict" ] || why="$why; verdict \"$got\", expected \"$want_verdict\""
-    got=$(sed -n 2p "$job_out/verdict" 2>&1)
+    got=$(sed -n 2p "$job_out/$job_record" 2>&1)
     case "$got" in *"$want_detail"*) ;; *) why="$why; detail \"$got\" lacks \"$want_detail\"" ;; esac
   fi
   got=$(paste -sd ' ' "$JOB_BUILDS")
@@ -274,31 +283,31 @@ expect_job() {
 # ── Reference and its cache ────────────────────────────────────
 job_built="reference for exp1 at $job_pin built and run"
 job_cached="reference for exp1 at $job_pin is cached for this compiler and CPU"
-job_ready="reference for exp1 at $job_pin is ready"
+job_ready="exp1/input/single/$job_pin"
 fresh_job cache
-expect_job "J1 reference built in an empty work directory" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
+expect_job "J1 reference built in an empty work directory" 0 ready "$job_ready" ref "$job_built" run_job ref "$job_pin"
 expect_accept "job: J1 fingerprint and entry recorded" kept_job 1 exp1/input/single
-expect_job "J2 same fingerprint, reference reused" 0 PASS "$job_ready" "" "$job_cached" run_job ref "$job_pin"
+expect_job "J2 same fingerprint, reference reused" 0 ready "$job_ready" "" "$job_cached" run_job ref "$job_pin"
 # Each change stays in place for the next case, so every case differs from the
 # recorded fingerprint in one item only.
 JOB_COMPILER=14.1.0
-expect_job "J3 other compiler version, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
+expect_job "J3 other compiler version, rebuilt" 0 ready "$job_ready" ref "$job_built" run_job ref "$job_pin"
 JOB_CPU="Fixture CPU 2"
-expect_job "J3 other CPU model, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
+expect_job "J3 other CPU model, rebuilt" 0 ready "$job_ready" ref "$job_built" run_job ref "$job_pin"
 job_flags="-ieee"
-expect_job "J3 other genmake2 options, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
+expect_job "J3 other genmake2 options, rebuilt" 0 ready "$job_ready" ref "$job_built" run_job ref "$job_pin"
 job_optfile=fixture_b
-expect_job "J3 other optfile, rebuilt" 0 PASS "$job_ready" ref "$job_built" run_job ref "$job_pin"
+expect_job "J3 other optfile, rebuilt" 0 ready "$job_ready" ref "$job_built" run_job ref "$job_pin"
 expect_accept "job: J3 genmake2 got the optfile and the extra options" test "$(tail -n 1 "$JOB_OPTIONS")" = \
   "options: -mods=../code -of=../../../tools/build_options/fixture_b -ieee"
 # The word without a dash changes the fingerprint and makes genmake2 fail, so
 # make is never reached and no build is counted.
-expect_job "J7 rebuild of a cached reference fails" 2 ERROR "the reference build or run failed" "" \
+expect_job "J7 rebuild of a cached reference fails" 2 unavailable "the reference build or run failed" "" \
   "build failed in
 unrecognized argument: ieee" submit_job "$job_dir" exp1 "$job_pin" "$job_pin" fixture_b 2 ref ieee
 expect_accept "job: L4 L8 one entry per fingerprint, none for the failed one" kept_job 5 exp1/input/single{,,,,}
 JOB_COMPILER=13.3.0 JOB_CPU="Fixture CPU 1" job_flags="" job_optfile=fixture_a
-expect_job "L4 first fingerprint again, reused" 0 PASS "$job_ready" "" "$job_cached" run_job ref "$job_pin"
+expect_job "L4 first fingerprint again, reused" 0 ready "$job_ready" "" "$job_cached" run_job ref "$job_pin"
 
 # ── Candidates ─────────────────────────────────────────────────
 fresh_job compare
@@ -387,18 +396,18 @@ expect_job "L14 pin not in the repository" 2 ERROR \
   "!has no code/ and input/ directory" submit_job "$job_dir" exp1 "$job_missing" "$job_same" fixture_a 2 compare ""
 
 # ── Wrong arguments, broken reference ──────────────────────────
-expect_job "J9 unknown mode" 2 ERROR 'unknown mode "both"' "" "$job_cached" run_job both "$job_same"
+expect_job "J9 unknown mode" 2 none "" "" 'unknown mode "both"' run_job both "$job_same"
 fresh_job arguments
-expect_job "J9 seven arguments" 2 none "" "" "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS" \
+expect_job "J9 missing argument" 2 none "" "" "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS" \
   submit_job "$job_dir" exp1 "$job_pin" "$job_pin" fixture_a 2 ref
 fresh_job broken-pin
-expect_job "J7 reference does not build" 2 ERROR "the reference build or run failed" ref "build failed in" \
+expect_job "J7 reference does not build" 2 unavailable "the reference build or run failed" ref "build failed in" \
   submit_job "$job_dir" exp1 "$job_broken" "$job_broken" fixture_a 2 ref ""
 expect_accept "job: J7 L8 nothing cached" test ! -e "$job_dir/cache"
 
 # ── Cache entries ──────────────────────────────────────────────
 fresh_job unreadable
-expect_job "L15 reference output cannot be copied" 2 ERROR "could not copy the reference output to the cache" ref "" \
+expect_job "L15 reference output cannot be copied" 2 unavailable "could not copy the reference output to the cache" ref "" \
   submit_job "$job_dir" exp1 "$job_unreadable" "$job_unreadable" fixture_a 2 ref ""
 expect_accept "job: L15 no entry" test -z "$(find "$job_dir/cache" -name single)"
 fresh_job subdirectory
@@ -457,7 +466,8 @@ expect_accept "job: L6 two entries" kept_job 1 exp1/input/single exp2/input/sing
 fresh_job terminated
 start_job exp1 "$job_same"
 tries=0
-until ls "$job_meet"/ref.* > /dev/null 2>&1 || [ "$tries" -ge "$JOB_TRIES" ]; do
+until ls "$job_meet"/ref.* > /dev/null 2>&1; do
+  [ "$tries" -lt "$JOB_TRIES" ] || { echo "FATAL: L11 timed out waiting for the reference build" >&2; exit 1; }
   tries=$((tries + 1))
   sleep 0.2
 done
