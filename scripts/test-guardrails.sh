@@ -377,6 +377,11 @@ rm "$tmp/"{ref,cand}/*.{data,meta}
 touch "$tmp/"{ref,cand}/{.gitignore,diagnostic}
 ln -s diagnostic "$tmp/ref/link.nc"
 expect_compare "no reference state" 2 "no .data/.meta/.nc state files"
+touch "$tmp/cand/nest/only.nc"
+expect_compare "only the candidate has state" 2 "no .data/.meta/.nc state files"
+mv "$tmp/cand/nest/only.nc" "$tmp/ref/nest/only.nc"
+expect_compare "only the reference has state" 1 "nest/only.nc  file missing from the candidate run"
+rm "$tmp/ref/nest/only.nc"
 for file in nest/only.data nest/only.meta nest/only.nc; do
   echo a > "$tmp/ref/$file"
   echo a > "$tmp/cand/$file"
