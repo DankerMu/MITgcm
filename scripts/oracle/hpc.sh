@@ -142,7 +142,7 @@ remote_names=$(ssh_do "dir=\$(echo $dir_template | sed 's:\\(.\\)/*\$:\\1:'); ec
   phys=\$(cd \"\$dir\" && pwd -P) && echo \"dir \$phys\"
   echo \"host \$(hostname)\"; echo \"host \$(hostname -s)\"; echo \"user \$(id -un)\"
   full=\$(hostname -f); echo \"host \$full\"; domain=\$(echo \"\$full\" | sed 's/^[^.]*//')
-  nodes=\$(sinfo -h -N -o %N) && printf '%s\\n' \"\$nodes\" | sed -n \"s/..*/node &/p; s/..*/&\$domain/p\"")
+  nodes=\$(sinfo -h -N -o %N) && printf '%s\\n' \"\$nodes\" | sed -n \"s/..*/slurm &/p; s/^slurm /node /p; s/..*/&\$domain/p\"")
 rc=$?
 [ "$rc" -ne 255 ] || die "cannot reach the cluster host over SSH (exit status 255)"
 # has_name LINES KIND — LINES hold a non-empty value of KIND.
@@ -218,6 +218,23 @@ if [ "$mode" = result ]; then
   finish
 fi
 
+# Only literal names from this sinfo call are schedulable, not saved names or
+# the domain-qualified aliases added for redaction. Some nodes lack MPI.
+placement=""
+if [ "$runmode" = mpi ]; then
+  # Keep trailing newlines so a second empty value cannot look like one node.
+  selected=$(git -C "$ROOT" config --local --no-includes --get-all mitgcm.mpiNode 2>/dev/null && printf .)
+  case $? in
+    0)
+      node=${selected%$'\n.'}
+      case "$node" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) die "invalid mitgcm.mpiNode" ;; esac
+      [[ $'\n'$remote_names$'\n' = *$'\n'"slurm $node"$'\n'* ]] || die "mitgcm.mpiNode not listed by sinfo"
+      placement="--nodelist=$node" ;;
+    1) ;; # No local setting: Slurm chooses.
+    *) die "cannot read mitgcm.mpiNode" ;;
+  esac
+fi
+
 if [ "$mode" = compare ] && [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   echo "oracle: note — uncommitted changes are not part of the verified commit ${sha:0:9}"
 fi
@@ -263,7 +280,7 @@ echo "oracle: submitting $mode for $display at ${sha:0:9} (pin ${pin:0:9}) and w
 # so only a missing job-number line means the submission itself was rejected.
 # That line is streamed: it must reach the user even if the connection drops.
 # -a: a banner that is not UTF-8 must not make grep treat the output as binary.
-ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'" |
+ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'" |
   LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
 statuses=("${PIPESTATUS[@]}")
 if [ "${statuses[0]}" -eq 255 ]; then

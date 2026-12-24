@@ -73,6 +73,24 @@ STUB
 # subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
+[ "$(cat data.exch2)" = "${JOB_INPUT:-single}" ] || exit 20
+if [ "${JOB_INPUT:-}" = mpi ]; then
+  echo "worker $JOB_RANK"
+  case "$JOB_RANK" in
+    1)
+      if [ -f altered_stdout ]; then echo extra; fi
+      echo "warning A" >&2
+      if [ ! -f dropped ] && [ ! -f reassigned ]; then echo "warning B" >&2; fi
+      if [ -f duplicated ]; then echo "warning B" >&2; fi ;;
+    2)
+      if [ -f reassigned ]; then echo "warning B" >&2; fi
+      if [ -f reordered ]; then echo "warning D" >&2; fi
+      if [ -f altered ]; then echo "warning X" >&2; else echo "warning C" >&2; fi
+      if [ ! -f reordered ]; then echo "warning D" >&2; fi ;;
+  esac
+  [ "$JOB_RANK" = 0 ] || exit 0
+  exec > STDOUT.0000 2> STDERR.0000
+fi
 echo "ran in ${PWD##*/}" # checkout paths differ between jobs
 echo "%MON eta_max = $(cat data)"
 [ ! -f prepared.log ] || echo "%MON prepared = $(cat prepared.log)"
@@ -85,7 +103,9 @@ if [ -f crash ]; then
   echo "fixture crash" >&2
   exit 1
 fi
+if [ -f missing_end ]; then exit 0; fi
 echo "PROGRAM MAIN: Execution ended Normally"
+if [ -f late_exit ]; then exit 17; fi
 FAKE
 chmod +x "$job_tools/make" "$JOB_MODEL"
 for tool in gfortran lscpu sha1sum; do ln -s make "$job_tools/$tool"; done
@@ -98,17 +118,34 @@ job_git() {
 job_exp="$job_source/verification/exp1"
 mkdir -p "$job_exp/code" "$job_exp/input" "$job_exp/build" "$job_exp/run" "$job_source/tools/build_options"
 echo "C     fixture" > "$job_exp/code/SIZE.h"
+echo regular > "$job_exp/code/CPP_EEOPTIONS.h"
 echo "1.25" > "$job_exp/input/data"
+echo single > "$job_exp/input/data.exch2"
+echo mpi > "$job_exp/input/data.exch2.mpi"
 for dir in build run; do printf '*\n!.gitignore\n' > "$job_exp/$dir/.gitignore"; done
 cp -R "$job_exp" "$job_source/verification/exp2"
+printf 'C    & nPx = 1,\n     &   nPx = 2,\n     &   nPy = 3,\n' > "$job_exp/code/SIZE.h_mpi"
+echo parallel > "$job_exp/code/CPP_EEOPTIONS.h_mpi"
+echo extra > "$job_exp/code/EXTRA.h_mpi"
 echo "FFLAGS=-O2" > "$job_source/tools/build_options/fixture_a"
 echo "FFLAGS=-O3" > "$job_source/tools/build_options/fixture_b"
 # Like the real one, the fake genmake2 rejects an argument that is not an option,
 # also an empty one. It records the options it was called with.
 cat > "$job_source/tools/genmake2" <<'FAKE'
 #!/bin/sh
-[ "$1" = -mods=../code ] && [ -f "${2#-of=}" ] || exit 1
+[ -f "${2#-of=}" ] || exit 1
 options="$*"
+case " $options " in
+  *" -mpi "*)
+    mods=${1#-mods=}
+    first=${mods%% *}
+    [ "$1" = "-mods=$first ../code" ] || exit 1
+    for header in SIZE.h CPP_EEOPTIONS.h EXTRA.h; do
+      [ -L "$first/$header" ] && cmp "$first/$header" "../code/${header}_mpi" || exit 1
+    done
+    touch mpi-build ;;
+  *) [ "$1" = -mods=../code ] && [ "$(cat ../code/CPP_EEOPTIONS.h)" = regular ] || exit 1 ;;
+esac
 shift 2
 for option in "$@"; do
   case "$option" in
@@ -171,12 +208,13 @@ fresh_job() {
 }
 
 job_comparator="$fx/scripts/oracle/compare-runs.py"
+job_runmode=single
 # prepare_job DIR EXP PIN CAND... — the first half of submit_job.
 prepare_job() {
-  job_out="$1/jobs/$2/input/single/$4"
+  job_out="$1/jobs/$2/input/$job_runmode/$4"
   job_record=verdict
   if [ "${7-}" = ref ]; then
-    job_out="$1/references/$2/input/single/$3"
+    job_out="$1/references/$2/input/$job_runmode/$3"
     job_record=preparation
   fi
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
@@ -188,7 +226,7 @@ prepare_job() {
 # arguments. /bin/bash is what its first line names: 3.2 on macOS.
 submit_job() {
   prepare_job "$@" || return 125
-  (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@" input single)
+  (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@" input "$job_runmode")
 }
 
 # start_job EXP CAND — a compare job in the background; the execs make $! the

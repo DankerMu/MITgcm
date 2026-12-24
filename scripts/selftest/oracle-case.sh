@@ -77,6 +77,33 @@ compare_item() {
 item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidate=$job_same pin=$job_pin files=4 — exp1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 4 files identical."
 expect_item "defaults" 0 "$item_pass" make -s compare
 expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
+item_mpi="${item_pass//single/mpi}"
+item_mpi="${item_mpi/files=4/files=28}"
+item_mpi="${item_mpi/4 files/28 files}"
+expect_item "MPI comparison" 0 "$item_mpi" make -s compare RUNMODE=mpi
+expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready" make -s oracle-ref RUNMODE=mpi
+expect_item "MPI readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
+expect_item "single readback after MPI" 0 "$item_pass" make -s compare-result
+
+# Only this checkout's current MPI node can constrain a new submission.
+git config --file "$tmp/global" mitgcm.mpiNode qn070 || exit 1
+expect_item "MPI ignores global node" 0 "$item_mpi" GIT_CONFIG_GLOBAL="$tmp/global" make -s compare RUNMODE=mpi
+job_git config --local mitgcm.mpiNode qn07
+expect_item "MPI selects one node" 0 "$item_mpi" STUB_NODE=qn07 bash -x "$hpc" compare exp1 HEAD input mpi
+expect_item "MPI preparation selects node" 0 "=oracle: ${item_ref/single/mpi} is ready" STUB_NODE=qn07 make -s oracle-ref RUNMODE=mpi
+expect_item "single ignores MPI node" 0 "$item_pass" make -s compare
+expect_item "previous node no longer listed" 2 "mitgcm.mpiNode" STUB_NODES=qn070 make -s compare RUNMODE=mpi
+expect_accept "oracle case: no submission for a stale node" test ! -s "$item_calls"
+job_git config --local --add mitgcm.mpiNode ""
+expect_item "multiple MPI nodes" 2 "mitgcm.mpiNode" make -s oracle-ref RUNMODE=mpi
+expect_accept "oracle case: no submission for multiple nodes" test ! -s "$item_calls"
+for item_node in "" "qn07,qn070" $'qn07\n' "qn07.quartz.example" "qn07;exit"; do
+  job_git config --local --replace-all mitgcm.mpiNode "$item_node"
+  expect_item "invalid MPI node" 2 "mitgcm.mpiNode" make -s compare RUNMODE=mpi
+  expect_accept "oracle case: no submission for invalid node" test ! -s "$item_calls"
+done
+expect_item "MPI readback ignores bad node" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
+job_git config --local --unset-all mitgcm.mpiNode
 expect_item "select another experiment" 0 "${item_pass//exp1/exp2}" make -s compare EXP=exp2
 expect_item "read another experiment" 0 "${item_pass//exp1/exp2}" make -s compare-result EXP=exp2
 expect_item "prepare another experiment" 0 "=oracle: ${item_ref/exp1/exp2} is ready" make -s oracle-ref EXP=exp2
@@ -86,7 +113,7 @@ compare_item "incomplete comparison" 2 ERROR "$job_pipe" unknown "exp1: the comp
 expect_item "comparison dropped" 2 "make compare-result EXP=exp1 INPUT=alt RUNMODE=mpi REV=$job_different" \
   STUB_ACTION=drop bash "$hpc" compare exp1 "$job_different" alt mpi
 
-for item_pair in alt/single input/mpi input/unknown; do
+for item_pair in alt/single input/mth input/unknown; do
   item_input=${item_pair%/*} item_mode=${item_pair#*/}
   item_id="exp1 input=$item_input runmode=$item_mode"
   item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — unsupported input or run mode"

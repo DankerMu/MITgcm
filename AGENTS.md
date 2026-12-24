@@ -82,7 +82,7 @@ The frozen-path guard keeps the Fortran trees identical to the oracle pin; the f
 | Static guards / test pairing alone / guard self-test | `make check` / `make test-pairing` / `make test-guardrails` |
 | Run C++ unit tests / measure line coverage | `make test` / `make coverage` |
 | Format / check format / size and complexity / duplicate and dead code | `make fmt` / `make fmt-check` / `make lint` / `make anti-drift` |
-| Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept optional `EXP=<experiment> INPUT=input RUNMODE=single`, defaulting to the smoke case) |
+| Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept optional `EXP=<experiment> INPUT=input RUNMODE=single` or `RUNMODE=mpi`, defaulting to the single-process smoke case) |
 | Compare a commit / read its stored verdict without submitting a job | `make compare` / `make compare-result` (both also accept `REV=<commit>`, default `HEAD`) |
 
 All commands route through the root `Makefile`. Add new tools there as targets. Local unit tests and coverage do not build the model. There is no dev server, type-check or local model build target.
@@ -90,7 +90,7 @@ All commands route through the root `Makefile`. Add new tools there as targets. 
 ### Environment
 
 - `CXX` selects the test compiler (default `c++`). `CXXFLAGS` applies to every test compile and link. Linux CI sets `-fopenmp` for both tests and coverage. Use `GCOV` to select a matching coverage reader for gcovr.
-- `.hpc.env` (untracked; copy `.hpc.env.example`) names the cluster's SSH host, work directory and partition. Never commit host or user names: the fork is public.
+- Copy `.hpc.env.example` to untracked `.hpc.env` for SSH host, work directory and partition. Where MPI support varies, use `git config --local mitgcm.mpiNode <node>` for one tested MPI node. Restore Slurm defaults with `git config --local --unset-all mitgcm.mpiNode`. Never commit host or user names.
 - Code reaches the cluster as commits: `make compare` pushes the commit over SSH into a bare repository there. Uncommitted changes are never verified.
 - Cluster jobs spend the owner's core-hour quota. Run the smoke experiment by default; widen with `EXP=` only when the change calls for it.
 
@@ -105,7 +105,7 @@ All commands route through the root `Makefile`. Add new tools there as targets. 
 | Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
 
 - Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`.
-- Compare proves pure-Fortran parity for the main input set in single-process mode. The reference must have monitor lines and at least one `.data`, `.meta` or `.nc` file. No hybrid build exists yet (see the contract below).
+- Compare checks pure Fortran on the main input set. Reference monitor lines must appear in `output.txt` (single) or `STDOUT.0000` (MPI), with at least one `.data`, `.meta` or `.nc` file. No hybrid build exists yet (see the contract below).
 - A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 
 ## Source of Truth & Refactor Contract
@@ -309,7 +309,7 @@ Deferred gates and triggers in `constraints.yaml` `strictness_profile.downgrades
 
 ### Known blind spots (handed to review)
 
-- Compare covers only the experiments run, single process, no MPI or threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
+- Compare covers only the experiments run, single process or MPI without threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.
