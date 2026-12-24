@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
 """Source census for the migration feasibility gate (G0). Read-only and deterministic.
 
-usage: python3 migration/census.py [REPO_ROOT]
+usage: migration/census.py [--names] [REPO_ROOT]
 
 Prints every count that migration/FEASIBILITY.md cites, one section per letter.
+With --names (make census-names), print only TSV: basename, repo-relative
+source path (the template for generated files), port-set membership (0 or 1).
 It reads tracked files only, so its output is reproducible while the frozen
 trees equal the oracle pin, which `make frozen` proves.
 
 Exit codes: 0 census printed; 2 the tree does not look like MITgcm, or a scan
 came back implausibly empty (a wrong map must not look like a clean map).
 """
+import argparse
 import collections
 import pathlib
 import re
 import subprocess
 import sys
 
-ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--names", action="store_true")
+parser.add_argument("root", nargs="?", default=".")
+args = parser.parse_args()
+ROOT = pathlib.Path(args.root).resolve()
 
 # Candidate driver files: the names CONTEXT.md lists under "Which exact files of
 # model/src/ are the Driver?", plus every packages_*.F dispatcher.
@@ -48,6 +55,7 @@ COMMON = re.compile(r"^\s+COMMON\s*/\s*([A-Z0-9_]+)\s*/", re.I | re.M)
 MACRO = re.compile(r"\b(_EXCH_[A-Z0-9_]+|_GLOBAL_(?:SUM|MAX)_[A-Z0-9]+|_BARRIER|_BEGIN_MASTER|_END_MASTER)\b")
 MACRO_CALL = re.compile(r"^#define\s+(_[A-Z0-9_]+)(?:\([^)]*\))?\s+CALL\s+([A-Z0-9_]+)", re.M)
 KINDS = ("RL", "RS", "R4", "R8")
+SOURCE_EXTENSIONS = (".F", ".F90", ".c", ".h")
 
 
 def fail(message):
@@ -56,13 +64,17 @@ def fail(message):
 
 
 def tracked(*paths):
-    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", *paths],
-                         capture_output=True, text=True, check=True).stdout
-    return [p for p in out.splitlines() if p]
+    out = git("ls-files", "-z", "--", *paths)
+    if out.returncode:
+        fail(f"git ls-files failed: {out.stderr.strip()}")
+    return [p for p in out.stdout.split("\0") if p]
 
 
 def text(rel):
-    return (ROOT / rel).read_text(encoding="latin-1")
+    try:
+        return (ROOT / rel).read_text(encoding="latin-1")
+    except OSError as error:
+        fail(f"cannot read {rel}: {error.strerror}")
 
 
 def code(rel):
@@ -99,28 +111,42 @@ def ad_list(rel):
     return names
 
 
-TEMPLATE_RULE = re.compile(r"^([A-Za-z0-9_]+\.F):\s*([A-Za-z0-9_]+\.template)\s*$", re.M)
+TEMPLATE_RULE = re.compile(r"^([A-Za-z0-9_]+\.F):[ \t]*([A-Za-z0-9_]+\.template)[ \t]*$", re.M)
 _targets = {}
 
 
-def expand(name):
-    """exch_xy_rx.template -> the .F names eesupp/src/Makefile generates from it.
+def expand(rel):
+    """Read actual .F targets from the Makefile alongside each template.
 
-    genmake2 runs that Makefile; it does not build every kind from every template
-    (the hand-written adjoints exist for RL and RS only, gather/scatter for R4 and R8 only).
+    Kinds vary even within eesupp. mnc and regrid use uppercase suffixes
+    and mnc also changes the case of the stem.
     """
-    if not _targets:
-        for target, source in TEMPLATE_RULE.findall(text("eesupp/src/Makefile")):
-            _targets.setdefault(source, []).append(target)
-    if name not in _targets:
-        fail(f"eesupp/src/Makefile has no rule for {name}")
-    return _targets[name]
+    directory, name = rel.rsplit("/", 1)
+    if directory not in _targets:
+        targets = _targets[directory] = {}
+        for target, source in TEMPLATE_RULE.findall(text(f"{directory}/Makefile")):
+            targets.setdefault(source, []).append(target)
+    if name not in _targets[directory]:
+        fail(f"{directory}/Makefile has no rule for {name}")
+    return _targets[directory][name]
 
 
-def kinds_of(name):
+def kinds_of(rel):
     """The type kinds (RL, RS, R4, R8) a template is generated for."""
-    stem = name[: -len(".template")]
-    return [k for k in KINDS if stem.replace("rx", k.lower()) + ".F" in expand(name)]
+    stem = pathlib.Path(rel).stem
+    return [k for k in KINDS if stem.replace("rx", k.lower()) + ".F" in expand(rel)]
+
+
+def source_names(port_set):
+    """Keep every origin: exposing one allowed name cannot hide a kernel file."""
+    for rel in tracked("eesupp", "model", "pkg"):
+        if not rel.endswith(SOURCE_EXTENSIONS + (".template",)):
+            continue
+        if any(c in rel for c in "\t\r\n"):
+            fail(f"cannot represent source path in TSV: {rel!r}")
+        names = expand(rel) if rel.endswith(".template") else [pathlib.Path(rel).name]
+        for name in names:
+            yield name, rel, int(rel in port_set)
 
 
 if not (ROOT / "eesupp/src/main.F").exists() or not (ROOT / "model/src/the_main_loop.F").exists():
@@ -128,17 +154,36 @@ if not (ROOT / "eesupp/src/main.F").exists() or not (ROOT / "model/src/the_main_
 
 ee_src = [p for p in tracked("eesupp/src") if p.endswith((".F", ".template", ".c"))]
 ee_inc = [p for p in tracked("eesupp/inc") if p.endswith(".h")]
-kern_all = [p for p in tracked("model/src", "model/inc", "pkg") if p.endswith((".F", ".h", ".c", ".F90"))]
+kern_all = [p for p in tracked("model/src", "model/inc", "pkg") if p.endswith(SOURCE_EXTENSIONS)]
 kern_f = [p for p in kern_all if p.endswith(".F")]
 if len(ee_src) < 50 or len(kern_f) < 1000:
     fail(f"implausibly small scan: eesupp/src={len(ee_src)} kernel .F={len(kern_f)}")
 
+# The name table and sections F/G must classify the exact same tracked files.
+ad_model = ad_list("model/src/model_ad_diff.list")
+ad_ee = ad_list("eesupp/src/eesupp_ad_diff.list") | ad_list("eesupp/src/exch_ad_diff.list")
+drivers = sorted(set(DRIVER_NAMED) | {pathlib.Path(p).name for p in tracked("model/src") if re.match(r"model/src/packages_.*\.F$", p)})
+# A template stays Fortran when any file it generates is listed.
+stay = [p for p in ee_src if pathlib.Path(p).name in ad_ee
+        or (p.endswith(".template") and set(expand(p)) & ad_ee)]
+c_src = [p for p in ee_src if p.endswith(".c")]
+port = [p for p in ee_src if p not in stay and p not in c_src]
+readers = [p for p in PARAMETER_READERS if (ROOT / p).exists()]
+if len(readers) != len(PARAMETER_READERS):
+    fail("a parameter-reading file named in PARAMETER_READERS is missing")
+port_ee = [p for p in port if p not in readers]
+port_drivers = ["model/src/" + n for n in drivers if n not in ad_model and "model/src/" + n not in readers]
+if args.names:
+    for row in sorted(source_names(set(port_ee + port_drivers))):
+        print(*row, sep="\t")
+    sys.exit(0)
+
 # ── A. execution environment inventory ─────────────────────────
 print("== A. eesupp inventory")
 ext = collections.Counter(pathlib.Path(p).suffix for p in ee_src)
-generated = [n for p in ee_src if p.endswith(".template") for n in expand(pathlib.Path(p).name)]
+generated = [n for p in ee_src if p.endswith(".template") for n in expand(p)]
 print(f"eesupp/src: files={len(ee_src)} lines={lines(ee_src)} by_ext={dict(sorted(ext.items()))}")
-per_template = collections.Counter(len(expand(pathlib.Path(p).name)) for p in ee_src if p.endswith(".template"))
+per_template = collections.Counter(len(expand(p)) for p in ee_src if p.endswith(".template"))
 print(f"eesupp/src: templates={ext['.template']} generating {len(generated)} sources; "
       f"templates by number of kinds generated: {dict(sorted(per_template.items()))}")
 print(f"eesupp/src: Fortran sources after template expansion={ext['.F'] + len(generated)}")
@@ -158,7 +203,7 @@ for p in ee_src:
     for kind, name in ROUTINE.findall(code(p)):
         name = name.upper()
         is_typed = p.endswith(".template") and "RX" in name
-        variants = [name.replace("RX", k) for k in kinds_of(pathlib.Path(p).name)] if is_typed else [name]
+        variants = [name.replace("RX", k) for k in kinds_of(p)] if is_typed else [name]
         for v in variants:
             (subs if kind.upper() == "SUBROUTINE" else funcs)[v] = p
 call_sites, callers = collections.Counter(), collections.defaultdict(set)
@@ -245,8 +290,6 @@ print("C sources already in eesupp/src:", ", ".join(sorted(pathlib.Path(p).name 
 print("== F. automatic differentiation")
 toplevel = sorted(set(re.findall(r"-toplevel\s+'([a-z_]+)'", text("tools/adjoint_options/adjoint_default"))))
 print("TAF top-level routine (tools/adjoint_options/adjoint_default):", ", ".join(toplevel))
-ad_model = ad_list("model/src/model_ad_diff.list")
-ad_ee = ad_list("eesupp/src/eesupp_ad_diff.list") | ad_list("eesupp/src/exch_ad_diff.list")
 print(f"sources handed to the AD tool: model/src={len(ad_model)} eesupp/src={len(ad_ee)}")
 flow_text = text("eesupp/src/eesupp.flow")
 print(f"eesupp routines described to TAF by flow directives (eesupp/src/eesupp.flow): "
@@ -256,7 +299,6 @@ print("hand-written adjoints of eesupp routines:",
 
 # ── G. driver candidates and the AD test ───────────────────────
 print("== G. driver candidates in model/src (AD = listed in model_ad_diff.list)")
-drivers = sorted(set(DRIVER_NAMED) | {pathlib.Path(p).name for p in tracked("model/src") if re.match(r"model/src/packages_.*\.F$", p)})
 where = {}
 kern_templates = [p for p in tracked("model/src", "pkg") if p.endswith(".template")]
 for p in kern_f + kern_templates + [p for p in ee_src if not p.endswith(".c")]:
@@ -283,22 +325,12 @@ ee_ad_lines = 0
 for name in ee_ad:
     src = "eesupp/src/" + name
     if not (ROOT / src).exists():
-        src = next(p for p in ee_src if p.endswith(".template") and name in expand(pathlib.Path(p).name))
+        src = next(p for p in ee_src if p.endswith(".template") and name in expand(p))
     ee_ad_lines += len(text(src).splitlines())
 print(f"eesupp sources in an AD list: {len(ee_ad)} of {len(ee_names)} ({ee_ad_lines} lines, each template counted per generated file); "
       f"AD-list names with no eesupp source: {len(missing)} {missing}")
-# The AD test on tracked files: a template stays Fortran when any file it generates is listed.
-stay = [p for p in ee_src if pathlib.Path(p).name in ad_ee
-        or (p.endswith(".template") and set(expand(pathlib.Path(p).name)) & ad_ee)]
-c_src = [p for p in ee_src if p.endswith(".c")]
-port = [p for p in ee_src if p not in stay and p not in c_src]
 print(f"eesupp/src tracked sources: in an AD list={len(stay)} files, {lines(stay)} lines; already C={len(c_src)} files, "
       f"{lines(c_src)} lines; port candidates={len(port)} files, {lines(port)} lines")
-readers = [p for p in PARAMETER_READERS if (ROOT / p).exists()]
-if len(readers) != len(PARAMETER_READERS):
-    fail("a parameter-reading file named in PARAMETER_READERS is missing")
-port_ee = [p for p in port if p not in readers]
-port_drivers = ["model/src/" + n for n in drivers if n not in ad_model and "model/src/" + n not in readers]
 print(f"parameter readers kept Fortran by owner decision: {len(readers)} files, {lines(readers)} lines")
 print(f"port set after both rules: eesupp/src={len(port_ee)} files, {lines(port_ee)} lines; "
       f"model/src drivers={len(port_drivers)} files, {lines(port_drivers)} lines; "

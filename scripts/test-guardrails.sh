@@ -166,6 +166,7 @@ expect_accept "naming skips upstream-owned roots (pkg/demo/demo_final.F)" make -
 git reset --quiet -- pkg/demo/demo_final.F && rm -f pkg/demo/demo_final.F
 
 . "$repo_root/scripts/selftest/source-layout.sh"
+. "$repo_root/scripts/selftest/glue-shadow.sh" || exit 1
 
 # ── 3. Size ────────────────────────────────────────────────────
 repeat_lines 801 "// filler" > cxx/src/big.cpp
