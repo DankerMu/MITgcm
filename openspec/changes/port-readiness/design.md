@@ -409,7 +409,7 @@ C++ 驱动通过一组 `extern "C"` 入口调用 Fortran。单元测试链接的
 |---|---|---|---|
 | 单元测试 | `make test` | 全部通过 | CI，本机 |
 | 覆盖率 | gcovr | `cxx/src` 每个文件行覆盖率不低于 80% | CI，本机 |
-| 测试配对 | 守卫脚本 | 每个 `cxx/src/<名字>.cpp` 有 `cxx/test/<名字>_test.cpp` | 提交钩子，CI |
+| 测试配对 | 守卫脚本 | 按相对路径：`cxx/src` 下每个 `.cpp` 有 `<名字>_test.cpp`；每个测试有 `.cpp` 或 `.hpp` 的源文件；`cxx/test` 下的 `.cpp` 都以 `_test.cpp` 结尾 | 提交钩子，CI |
 | clang-tidy | 固定版本，经 uvx 运行 | 零告警，含标识符命名检查 | CI，本机 |
 | CodeQL | GitHub 工作流，只分析 `cxx/` | 零结果 | CI |
 

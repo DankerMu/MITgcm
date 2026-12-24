@@ -18,7 +18,7 @@ GITLEAKS := gitleaks git --no-banner --no-color --redact
 .PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
 	private-names-staged frozen baseline \
 	size complexity duplicate-code dead-code static fmt fmt-check secrets secrets-staged \
-	test coverage test-guardrails oracle-ref compare compare-result census
+	test test-pairing coverage test-guardrails oracle-ref compare compare-result census
 
 # ── Setup ──────────────────────────────────────────────────────
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
@@ -37,11 +37,11 @@ setup:
 	@echo "setup: done."
 
 # ── Static guards (local and CI) ───────────────────────────────
-check: naming private-names frozen baseline lint anti-drift static fmt-check secrets
+check: naming private-names frozen baseline lint anti-drift static fmt-check secrets test-pairing
 	@echo "check: all static guards passed."
 
 # Fast subset run by .git-hooks/pre-commit.
-precommit: naming-staged private-names-staged frozen size dead-code secrets-staged
+precommit: naming-staged private-names-staged frozen size dead-code secrets-staged test-pairing
 
 lint: size complexity
 
@@ -98,6 +98,9 @@ secrets-staged:
 	@command -v gitleaks >/dev/null 2>&1 || { echo "secrets: required tool \"gitleaks\" not found — brew install gitleaks" >&2; exit 2; }
 	@$(GITLEAKS) --pre-commit --staged .
 	@echo "secrets: staged changes scanned, no leaks."
+
+test-pairing:
+	@bash $(GUARDS)/check-test-pairing.sh
 
 # ── C++ unit tests ─────────────────────────────────────────────
 test:

@@ -27,6 +27,7 @@ unit_test() {
 }
 
 unit_found=$(fixture_status)
+mv cxx/test/clean_test.cpp "$tmp/" # the cases empty cxx/test
 
 # ── Without a source file ──────────────────────────────────────
 mv cxx/src/clean.cpp "$tmp/clean.cpp"
@@ -276,5 +277,5 @@ expect_accept "unit tests: U18 TMPDIR is empty after it" test -z "$(ls -A "$unit
 expect_unit "U18 a failing run" 1 "=2 tests, 1 failed" TMPDIR="$unit_tmpdir" UNIT_FAIL=1
 expect_accept "unit tests: U18 TMPDIR is empty after it too" test -z "$(ls -A "$unit_tmpdir")"
 
-rm -rf cxx/test
+rm -rf cxx/test && mkdir cxx/test && mv "$tmp/clean_test.cpp" cxx/test/
 expect_accept "unit tests: the fixture is as it was" test "$(fixture_status)" = "$unit_found"

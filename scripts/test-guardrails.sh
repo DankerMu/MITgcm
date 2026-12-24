@@ -134,8 +134,9 @@ git commit --quiet -am "chore: point the fixture at its own pin" || exit 1
 
 # ── 0. Clean tree, then a clean C++ file ───────────────────────
 expect_accept "all guards (clean tree, no C++ yet)" make -s check
-mkdir -p cxx/src
+mkdir -p cxx/src cxx/test
 printf 'int add(int a, int b) { return a + b; }\n\nint main() { return add(1, 2); }\n' > cxx/src/clean.cpp
+echo "// The unit test of clean.cpp." > cxx/test/clean_test.cpp
 expect_accept "format --fix (rewrites in place)" make -s fmt
 expect_accept "all guards (clean tree with a legal C++ file)" make -s check
 
@@ -619,6 +620,9 @@ rm -f .hpc.names
 
 # ── Oracle job on stub tools ───────────────────────────────────
 . "$repo_root/scripts/selftest/oracle-job.sh" || { echo "FATAL: the oracle job cases did not run" >&2; exit 1; }
+
+# ── Test pairing ───────────────────────────────────────────────
+. "$repo_root/scripts/selftest/test-pairing.sh" || { echo "FATAL: the test pairing cases did not run" >&2; exit 1; }
 
 # ── C++ unit tests ─────────────────────────────────────────────
 . "$repo_root/scripts/selftest/unit-tests.sh" || { echo "FATAL: the unit test cases did not run" >&2; exit 1; }

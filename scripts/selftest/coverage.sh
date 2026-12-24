@@ -64,7 +64,7 @@ coverage_tmpdir="$tmp/coverage-tmpdir"
 coverage_quoted=$(printf '\347\275\221')
 coverage_unmeasured="coverage: the unit tests did not pass, nothing was measured."
 mkdir "$coverage_tmpdir"
-mv cxx/src/clean.cpp "$tmp/clean.cpp"
+mv cxx/src/clean.cpp cxx/test/clean_test.cpp "$tmp/"
 
 # ── Without a source file ──────────────────────────────────────
 mkdir -p cxx/test && cp "$repo_root/cxx/test/check.hpp" cxx/test/
@@ -124,6 +124,8 @@ expect_coverage "C12 exclusion markers on the lines that never ran" 1 "  cxx/src
 # ── Where the runs build and what they leave behind ────────────
 coverage_test where "#include <cstdlib>" 'std::system("ls -A \"$TMPDIR\" | grep -q .") == 0'
 expect_coverage "C14 the build is in TMPDIR" 1 "  cxx/src/big.cpp: 79% ("
-rm -rf cxx/src cxx/test && mkdir cxx/src && mv "$tmp/clean.cpp" cxx/src/clean.cpp
+rm -rf cxx/src cxx/test && mkdir cxx/src cxx/test
+mv "$tmp/clean.cpp" cxx/src/
+mv "$tmp/clean_test.cpp" cxx/test/
 expect_accept "coverage: C14 the fixture is as it was" test "$(fixture_status)" = "$coverage_found"
 expect_accept "coverage: C14 TMPDIR is empty" test -z "$(ls -A "$coverage_tmpdir")"
