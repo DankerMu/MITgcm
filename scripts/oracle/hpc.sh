@@ -270,6 +270,14 @@ git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs > /dev/null 2
 ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
 ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
   die "cannot upload job.sh (exit status $?)"
+nc_version=$(constraint refactor_contract.oracle.netcdf_fortran.version) || exit 2
+nc_dev=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha256) || exit 2
+nc_lib=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256) || exit 2
+[[ $nc_version =~ ^[0-9][0-9a-z.+~-]*$ && $nc_dev =~ ^[0-9a-f]{64}$ && $nc_lib =~ ^[0-9a-f]{64}$ ]] ||
+  die "invalid NetCDF Fortran pin"
+ssh_do "cd '$remote_dir' && python3 - '$jobdir' '$nc_version' '$nc_dev' '$nc_lib'" \
+  < "$ROOT/scripts/oracle/netcdf-fortran.py" > /dev/null ||
+  die "cannot prepare NetCDF Fortran on the login node (exit status $?)"
 if [ "$runmode" = mpi ]; then
   version=$(constraint refactor_contract.oracle.openmpi_version) || exit 2
   digest=$(constraint refactor_contract.oracle.openmpi_sha256) || exit 2

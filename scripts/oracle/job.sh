@@ -206,10 +206,19 @@ build_and_run() {
     echo "oracle: build failed in $exp_dir/build" >&2
     if [ -n "$build_problem" ]; then
       echo "  $build_problem" >&2
+      # genmake2 keeps the failed NetCDF link probe in its own log.
+      sed -n '/^==> try again with added .*netcdff/,/set HAVE_NETCDF=/p' "$exp_dir/build/genmake.log" \
+        2>/dev/null | tail -n 12 | sed 's/^/  /' >&2
     else
       tail -n 15 "$exp_dir/build/genmake.out" "$exp_dir/build/make.log" 2>/dev/null | sed 's/^/  /' >&2
     fi
     return 1
+  fi
+  if nm --defined-only "$exp_dir/build/mitgcmuv" 2>/dev/null | awk '
+    $NF == "mnc_init_" { mnc = 1 }
+    $NF == "nf_create_" { netcdf = 1 }
+    END { exit !(mnc && netcdf) }'; then
+    echo "oracle: ${1##*/} mnc compiled and linked with static NetCDF Fortran $nc_version"
   fi
   (
     cd "$exp_dir/run" || exit 1
@@ -258,6 +267,9 @@ build_and_run() {
     tail -n 10 "$exp_dir/run/output.txt" "$exp_dir/run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
     return 1
   }
+  local nc_count
+  nc_count=$(find "$exp_dir/run" -mindepth 2 -type f -name '*.nc' -print | wc -l)
+  echo "oracle: ${1##*/} nested NetCDF outputs: $nc_count"
 }
 
 # store RUN — copy the run directory RUN, subdirectories included since the
@@ -307,6 +319,8 @@ case "$RUNMODE" in
   *) give_up "unsupported input or run mode" ;;
 esac
 
+read -r nc_version < "$JOBDIR/netcdf-fortran.pin" || give_up "missing NetCDF Fortran pin"
+export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_version/prefix"
 work=$(mktemp -d "$DIR/src/job.XXXXXX") || give_up "could not create a directory for the checkouts"
 
 # ── Reference ──────────────────────────────────────────────────
