@@ -163,6 +163,8 @@ git add pkg/demo/demo_final.F
 expect_accept "naming skips upstream-owned roots (pkg/demo/demo_final.F)" make -s naming-staged
 git reset --quiet -- pkg/demo/demo_final.F && rm -f pkg/demo/demo_final.F
 
+. "$repo_root/scripts/selftest/source-layout.sh"
+
 # ── 3. Size ────────────────────────────────────────────────────
 repeat_lines 801 "// filler" > cxx/src/big.cpp
 expect_reject "size (801-line file)" "exceeds" make -s size
