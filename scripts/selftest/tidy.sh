@@ -144,11 +144,9 @@ cp constraints.yaml "$tmp/tidy.yaml"
 sed 's/^    clang_tidy: .*/    clang_tidy: "41.42.43"/' "$tmp/tidy.yaml" > constraints.yaml
 expect_exact "tidy: pinned tool failure" 2 "clang-tidy==41.42.43" \
   env PATH="$tmp/tidy-bin:$PATH" bash "$tidy_guard"
-for tidy_key in cxx_root cxx_standard cxx_source_extensions cxx_source_dir cxx_test_dir clang_tidy; do
-  sed "/^  *$tidy_key: /d" "$tmp/tidy.yaml" > constraints.yaml
-  expect_exact "tidy: missing $tidy_key" 2 "path not found
-$tidy_key" bash "$tidy_guard"
-done
+cp "$tmp/tidy.yaml" constraints.yaml || exit 1
+expect_missing_keys "$tidy_guard" stack.{cxx_root,cxx_standard,cxx_source_extensions,tools.clang_tidy} \
+  stack.source_layout.{cxx_source_dir,cxx_test_dir}
 for tidy_ext in cpp hpp; do
   sed "s/^  cxx_source_extensions: .*/  cxx_source_extensions: [$tidy_ext]/" "$tmp/tidy.yaml" > constraints.yaml
   expect_exact "tidy: incomplete extensions ($tidy_ext alone)" 2 "invalid C++ settings" bash "$tidy_guard"

@@ -67,7 +67,8 @@ expect_reject() {
 }
 
 # expect_exact NAME STATUS TEXTS CMD... — the command must exit with STATUS and
-# print every line of TEXTS: as a whole line after "=", else as a substring.
+# print every line of TEXTS: as the entire output after "==", as a whole line
+# after "=", else as a substring.
 expect_exact() {
   name="$1" want_rc="$2" texts="$3"
   shift 3
@@ -77,6 +78,7 @@ expect_exact() {
   [ "$rc" -eq "$want_rc" ] || why="exit $rc, expected $want_rc"
   while IFS= read -r text; do
     case "$text" in
+      ==*) [ "$out" = "${text#==}" ] ;;
       =*) printf '%s\n' "$out" | grep -xF -- "${text#=}" ;;
       *) printf '%s\n' "$out" | grep -F -- "$text" ;;
     esac > /dev/null || why="$why; missing \"$text\""
@@ -134,6 +136,7 @@ rewrite_constraint '^    size_violations: .*$' '    size_violations: 0'
 git commit --quiet -am "chore: point the fixture at its own pin" || exit 1
 
 # ── 0. Clean tree, then a clean C++ file ───────────────────────
+. "$repo_root/scripts/selftest/missing-keys.sh" || exit 1
 . "$repo_root/scripts/selftest/tidy.sh" || { echo "FATAL: the tidy cases did not run" >&2; exit 1; }
 expect_accept "all guards (clean tree, no C++ yet)" make -s check
 mkdir -p cxx/src cxx/test
@@ -147,6 +150,7 @@ expect_accept "constraint reader (existing key)" \
   python3 scripts/guards/constraint.py size_limits.max_file_lines.value
 expect_reject "constraint reader (missing key fails closed)" "path not found" \
   python3 scripts/guards/constraint.py size_limits.no_such_limit.value
+guard_key_cases
 
 # ── 2. Naming and scratchpad ───────────────────────────────────
 echo "int v2() { return 2; }" > cxx/src/grid_v2.cpp
