@@ -1,4 +1,10 @@
-## ADDED Requirements
+# guard-configuration-errors Specification
+
+## Purpose
+
+规定静态守卫和测试入口在缺少必要配置时的退出状态、诊断及自测隔离要求。逐个检查配置键可避免脚本忽略读取错误，把空文件清单误判为检查通过。
+
+## Requirements
 
 ### Requirement: 必要配置键缺失时立即停止
 
