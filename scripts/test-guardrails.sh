@@ -127,12 +127,14 @@ echo "reference output" > verification/exp1/results/output.txt
 mkdir -p verification/exp1/code && echo "C     fixture" > verification/exp1/code/SIZE.h
 cp -R "$repo_root/scripts" "$repo_root/.git-hooks" .
 cp "$repo_root/Makefile" "$repo_root/constraints.yaml" "$repo_root/.clang-format" "$repo_root/.gitignore" .
+cp "$repo_root/.clang-tidy" . || exit 1
 git add -A && git commit --quiet -m "chore: fixture base" || { echo "FATAL: fixture commit failed" >&2; exit 1; }
 rewrite_constraint '^    pin: .*$' "    pin: \"$(git rev-parse HEAD)\""
 rewrite_constraint '^    size_violations: .*$' '    size_violations: 0'
 git commit --quiet -am "chore: point the fixture at its own pin" || exit 1
 
 # ── 0. Clean tree, then a clean C++ file ───────────────────────
+. "$repo_root/scripts/selftest/tidy.sh" || { echo "FATAL: the tidy cases did not run" >&2; exit 1; }
 expect_accept "all guards (clean tree, no C++ yet)" make -s check
 mkdir -p cxx/src cxx/test
 printf 'int add(int a, int b) { return a + b; }\n\nint main() { return add(1, 2); }\n' > cxx/src/clean.cpp

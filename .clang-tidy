@@ -1,0 +1,39 @@
+# Limit the enabled set to reviewed checks. Catch reserved names (notably
+# doubled underscores) and ambiguous nulls as well as identifier case.
+Checks: '-*,readability-identifier-naming,bugprone-reserved-identifier,modernize-use-nullptr'
+WarningsAsErrors: '*'  # A diagnostic must fail the guard, including non-naming checks.
+CheckOptions:
+  readability-identifier-naming.GetConfigPerFile: false  # Nested configs must not change the rules.
+  readability-identifier-naming.ClassCase: CamelCase  # Reject lowercase class names.
+  readability-identifier-naming.StructCase: CamelCase  # Structs need the same rule as classes.
+  readability-identifier-naming.UnionCase: CamelCase  # Unions otherwise go unchecked.
+  readability-identifier-naming.EnumCase: CamelCase  # Enum types otherwise go unchecked.
+  readability-identifier-naming.TypedefCase: CamelCase  # Check C-style aliases too.
+  readability-identifier-naming.TypeAliasCase: CamelCase  # Cover using declarations.
+  readability-identifier-naming.TypeTemplateParameterCase: CamelCase  # A type parameter names a type.
+  readability-identifier-naming.TemplateTemplateParameterCase: CamelCase  # Include parameterized types.
+  readability-identifier-naming.FunctionCase: lower_case  # Reject mixed-case functions and methods.
+  # Allow the suffix required by the Fortran ABI. The linkage check below
+  # rejects this spelling on ordinary C++ functions.
+  readability-identifier-naming.FunctionIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)*_$'
+  readability-identifier-naming.VariableCase: lower_case  # Reject mixed-case locals and globals.
+  readability-identifier-naming.MemberCase: lower_case  # The variable rule misses data members.
+  readability-identifier-naming.ParameterCase: lower_case  # Enforce the same rule on arguments.
+  readability-identifier-naming.ValueTemplateParameterCase: lower_case  # Non-type parameters name values.
+
+# make tidy enables these queries after checking the built-in options.
+CustomChecks:
+  # A regular expression on a name cannot distinguish C from C++ linkage.
+  - Name: fortran-linkage
+    Query: 'match functionDecl(unless(isExternC()), matchesName("_$")).bind("fn")'
+    Diagnostic:
+      - BindName: fn
+        Message: trailing underscore reserved for Fortran linkage
+        Level: Warning
+  # The built-in type rules only diagnose definitions. Catch forward declarations too.
+  - Name: forward-type
+    Query: 'match tagDecl(unless(isDefinition()), unless(isImplicit()), unless(matchesName("(^|::)[A-Z][A-Za-z0-9]*$"))).bind("type")'
+    Diagnostic:
+      - BindName: type
+        Message: expected a PascalCase type name
+        Level: Warning

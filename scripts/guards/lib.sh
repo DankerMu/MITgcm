@@ -19,19 +19,26 @@ constraint() {
 }
 
 # cxx_files — every tracked or untracked-unignored file under the C++ root that
-# exists on disk, one repo-relative path per line; read with -z, because git
-# quotes a non-ASCII name otherwise and the quoted name is not on disk.
+# exists on disk, one repo-relative path per line (or NUL with -z). Read with
+# -z, because git quotes a non-ASCII name otherwise. A tracked deletion is
+# normal even with pipefail enabled to detect a failed git ls-files.
 cxx_files() {
+  local terminator='\n'
+  if [ "${2-}" = -z ]; then terminator='\0'; fi
   ( cd "$ROOT" && git ls-files -z -co --exclude-standard -- "$1" ) | while IFS= read -r -d '' f; do
-    [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
+    if [ -f "$ROOT/$f" ]; then printf '%s%b' "$f" "$terminator"; fi
   done
+}
+
+# Share the same extension filter with tidy's NUL-delimited input and includes.
+cxx_source_pattern() {
+  printf '\\.(%s)$' "${1//$'\n'/|}"
 }
 
 # cxx_sources <root> <extensions> — cxx_files filtered to the C++ source
 # extensions listed in constraints.yaml stack.cxx_source_extensions.
 cxx_sources() {
-  exts_re="$(printf '%s' "$2" | tr '\n' '|' | sed 's/|$//')"
-  cxx_files "$1" | grep -E "\\.(${exts_re})\$" || true
+  cxx_files "$1" | grep -E "$(cxx_source_pattern "$2")" || true
 }
 
 # need_tool <guard> <tool> <hint> — exit 2 when a required tool is not on PATH.

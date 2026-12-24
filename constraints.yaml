@@ -68,6 +68,7 @@ stack:
     # Pinned so a guard verdict does not change when a tool releases.
     lizard: "1.26.2"
     clang_format: "23.1.8"
+    clang_tidy: "23.1.8"  # Query-based checks use the AST matcher API of this release.
     gcovr: "8.9"
     netcdf4: "1.7.4"  # Match the compute-node reader in isolated NetCDF self-tests.
 
@@ -233,6 +234,10 @@ verification:
       command: "make check"
       evidence: "exit-code+per-guard-summary"
       required_at: "L2+"
+    clang_tidy:
+      command: "make tidy"
+      evidence: "zero diagnostics on C++ sources and headers, or zero files without a .cpp"
+      required_at: "L3+"
     unit_tests:
       command: "make test"
       evidence: "all C++ tests pass, or zero files with no sources or tests"

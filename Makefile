@@ -20,7 +20,7 @@ GITLEAKS := gitleaks git --no-banner --no-color --redact
 
 .PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
 	private-names-staged frozen baseline \
-	size complexity duplicate-code dead-code static fmt fmt-check secrets secrets-staged \
+	size complexity duplicate-code dead-code static tidy fmt fmt-check secrets secrets-staged \
 	test test-pairing coverage test-guardrails oracle-ref compare compare-result census
 
 # ── Setup ──────────────────────────────────────────────────────
@@ -82,6 +82,9 @@ dead-code:
 
 static:
 	@bash $(GUARDS)/check-static.sh
+
+tidy:
+	@bash $(GUARDS)/check-tidy.sh
 
 fmt:
 	@bash $(GUARDS)/check-format.sh --fix
