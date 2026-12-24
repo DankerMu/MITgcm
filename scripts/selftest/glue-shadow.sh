@@ -53,6 +53,10 @@ for ext in packages.conf other.F90 small.f bad.H; do
   expect_exact "glue: disallowed $ext" 1 "$glue_dir/$ext: only .F and .h" bash "$glue_guard"
   rm "$glue_dir/$ext"
 done
+touch "$glue_dir/packages.conf" && git add "$glue_dir/packages.conf" || exit 1
+expect_reject "glue: staged packages.conf in commit hook" \
+  "$glue_dir/packages.conf: only .F and .h files allowed" bash .git-hooks/pre-commit
+git rm -qf "$glue_dir/packages.conf" || exit 1
 touch "$glue_dir"/{main.F,exch_s3d_rl.F,bridge.F,SIZE.h} "$glue_dir/io/网 格.h"
 git add "$glue_dir" || exit 1
 expect_exact "glue: ported source and template, new file and experiment-only name" 0 \
@@ -103,4 +107,17 @@ printf '%s\n' 'print("main.F\teesupp/src/other.F\t1")' > migration/census.py
 expect_exact "glue: mismatched origin" 2 "invalid census row" bash "$glue_guard"
 printf '%s\n' 'print("main.F\teesupp/src/main.F\t1")' 'raise SystemExit(1)' > migration/census.py
 expect_exact "glue: producer failed after partial output" 2 "cannot run source census" bash "$glue_guard"
+
+# setup changes the repository's hook configuration. Use a fresh repository
+# without remotes and expose every required tool except uv, including uvx.
+mkdir "$tmp/glue-tools" "$tmp/glue-setup" && cd "$tmp/glue-setup" || exit 1
+git init --quiet . && cp "$repo_root/Makefile" . || exit 1
+for tool in git python3 uvx cppcheck gitleaks; do
+  ln -s "$(command -v "$tool")" "$tmp/glue-tools/$tool" || exit 1
+done
+expect_exact "glue: setup requires uv even with uvx" 2 '=setup: missing tool "uv"' \
+  env PATH="$tmp/glue-tools" "$(command -v make)" -s setup
+ln -s "$(command -v uv)" "$tmp/glue-tools/uv" || exit 1
+expect_exact "glue: setup accepts all required tools" 0 '=setup: done.' \
+  env PATH="$tmp/glue-tools" "$(command -v make)" -s setup
 cd "$fx" || exit 1

@@ -33,7 +33,7 @@ setup:
 	@if command -v gh >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1; then \
 		gh repo set-default "$$(git remote get-url origin)" && echo "setup: gh default repository is origin"; \
 	else echo "setup: gh or origin missing — gh default repository not set"; fi
-	@missing=0; for tool in python3 uvx cppcheck gitleaks; do \
+	@missing=0; for tool in python3 uv uvx cppcheck gitleaks; do \
 		command -v $$tool >/dev/null 2>&1 || { echo "setup: missing tool \"$$tool\""; missing=1; }; done; \
 		[ $$missing -eq 0 ] || { echo "setup: install the missing tools (uv: https://docs.astral.sh/uv/, brew install cppcheck gitleaks)"; exit 1; }
 	@[ -f .hpc.env ] || echo "setup: copy .hpc.env.example to .hpc.env to enable make oracle-ref / make compare"
