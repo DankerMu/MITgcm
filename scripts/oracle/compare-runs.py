@@ -136,10 +136,26 @@ def nc_attributes(lib, obj, owner, required=(), varid=-1):
         yield label, (kind.value, None if key in required else value)
 
 
-def nc_blocks(shape):
-    # Keep even a very wide row within 1 MiB for eight-byte values. ndindex
-    # yields once for a scalar and never for an empty dimension.
+def nc_dimensions(lib, var, visible):
+    # get_dims() and shape look up the closest dimension *by name*, even
+    # when the variable uses an ancestor's dimension shadowed by that name.
+    import ctypes as c
+    rank = c.c_int()
+    if lib.nc_inq_varndims(var._grpid, var._varid, c.byref(rank)) or rank.value != var.ndim:
+        raise ValueError(f"cannot determine rank of {var.name}")
+    ids = (c.c_int * rank.value)()
+    if rank.value and lib.nc_inq_vardimid(var._grpid, var._varid, ids):
+        raise ValueError(f"cannot determine dimensions of {var.name}")
+    return tuple(visible[key] for key in ids)
+
+
+def nc_blocks(var, shape):
+    # Keep even a very wide row within 1 MiB for eight-byte values. Read a
+    # scalar once. A zero-sized dimension gives ndindex no blocks to read.
     import numpy as np
+    if not shape:
+        yield var[()]
+        return
     budget = 1 << 17
     sizes = []
     for size in reversed(shape):
@@ -147,32 +163,43 @@ def nc_blocks(shape):
         sizes.insert(0, width)
         budget //= width
     counts = tuple((n + w - 1) // w for n, w in zip(shape, sizes))
+    stride = np.ones(len(shape), dtype=np.intp)
     for index in np.ndindex(counts):
-        yield tuple(slice(i * w, (i + 1) * w) for i, w in zip(index, sizes))
+        # Direct netCDF4 reads allocate the output from count. Slice indexing
+        # would clip to var.shape, which can lose the tail of an inherited axis.
+        start = np.array(index, dtype=np.intp) * sizes
+        count = np.minimum(sizes, shape - start)
+        block = var._get(start, count, stride)
+        if block.shape != tuple(count):
+            raise ValueError("incomplete NetCDF block")
+        yield block
 
 
-def nc_fields(lib, group):
+def nc_fields(lib, group, inherited):
     """Emit a stable sequence of metadata and raw blocks, regardless of creation order."""
     path = group.path
     if group.cmptypes or group.enumtypes or group.vltypes:
         raise ValueError(f"unsupported user-defined NetCDF type in {path}")
     yield f"group {path}", None
     yield from nc_attributes(lib, group, f"group {path}", BUILD_ATTRIBUTES if path == "/" else ())
+    visible = inherited.copy()
     for name, dim in sorted(group.dimensions.items()):
+        visible[dim._dimid] = (path, name, len(dim))
         yield f"dimension {path.rstrip('/')}/{name}", (len(dim), dim.isunlimited())
     for name, var in sorted(group.variables.items()):
         label = f"variable {path.rstrip('/')}/{name}"
-        dims = tuple((dim.group().path, dim.name) for dim in var.get_dims())
+        dims = nc_dimensions(lib, var, visible)
+        shape = tuple(dim[2] for dim in dims)
         dtype = str if var.dtype is str else var.dtype.newbyteorder("=")
-        yield label, (dims, var.shape, dtype)
+        yield label, (dims, dtype)
         yield from nc_attributes(lib, var, label, varid=var._varid)
         try:
-            for block in nc_blocks(var.shape):
-                yield label, nc_array(var[block])
+            for block in nc_blocks(var, shape):
+                yield label, nc_array(block)
         except (OSError, ValueError, RuntimeError) as error:
             raise ValueError(f"cannot read {label}") from error
     for _, child in sorted(group.groups.items()):
-        yield from nc_fields(lib, child)
+        yield from nc_fields(lib, child, visible)
 
 
 def netcdf_difference(name, left, right):
@@ -181,8 +208,9 @@ def netcdf_difference(name, left, right):
         import ctypes
         from netCDF4 import Dataset, _netCDF4
         lib = ctypes.CDLL(_netCDF4.__file__)
-        if not all(hasattr(lib, function) for function in ("nc_inq_att", "nc_get_att_text")):
-            raise ImportError("netCDF4 extension has no attribute reader")
+        functions = ("nc_inq_att", "nc_get_att_text", "nc_inq_varndims", "nc_inq_vardimid")
+        if not all(hasattr(lib, function) for function in functions):
+            raise ImportError("netCDF4 extension has no metadata reader")
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         raise ValueError(f"{name}  netCDF4 reader unavailable") from error
 
@@ -193,7 +221,7 @@ def netcdf_difference(name, left, right):
             with Dataset(path, "r") as ds:
                 ds.set_auto_maskandscale(False)
                 ds.set_auto_chartostring(False)
-                yield from nc_fields(lib, ds)
+                yield from nc_fields(lib, ds, {})
         except (OSError, RuntimeError, ValueError, TypeError, LookupError, OverflowError, AttributeError, Warning) as error:
             yield None, str(error)
 

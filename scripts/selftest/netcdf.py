@@ -73,6 +73,22 @@ def write_file(path, change=""):
         path.write_bytes(raw[:offset] + bytes([raw[offset] ^ 1]) + raw[offset + 1:])
 
 
+def shadowed_file(path, local=False, width=3, tail=3, reverse=False):
+    with netCDF4.Dataset(path, "w") as ds:
+        for key in ("build_user", "build_host", "build_date"):
+            ds.setncattr(key, "fixture")
+        for name in ("y", "x") if reverse else ("x", "y"):
+            ds.createDimension(name, 3)
+        tile = ds.createGroup("tile")
+        if local:
+            tile.createDimension("x", width)
+        # Write before shadowing the inherited dimension. Even ordinary
+        # netCDF4 assignment would otherwise clip to the nearer, shorter x.
+        tile.createVariable("temp", "i4", ("x",))[:] = [1, 2, tail]
+        if not local:
+            tile.createDimension("x", width)
+
+
 def verify(root):
     ref, cand = [root / side / "nest" / "only.nc" for side in ("ref", "cand")]
     for path in (ref, cand):
@@ -85,17 +101,23 @@ def verify(root):
         checks += 1
         cmd = [sys.executable] + (["-S"] if isolated else [])
         cmd += ["scripts/oracle/compare-runs.py", "single", str(root / "ref"), str(root / "cand")]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        output = result.stdout
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = result.stdout.decode(errors="replace")
+        lines = output.rstrip("\n").split("\n")
+        # job.sh uses the last line on success and a line prefix on failure.
+        valid = result.returncode == status
+        if status == 0:
+            valid &= lines[-1] == "compare: 1 monitor lines and 2 files identical."
         if status == 1:
-            texts += ("compare: candidate does not reproduce the reference", "nest/only.nc")
-        if result.returncode != status or any(text not in output for text in texts):
+            valid &= any(line.startswith("compare: candidate does not reproduce the reference") for line in lines)
+            texts += ("nest/only.nc",)
+        if not valid or any(text not in output for text in texts):
             failures += 1
             print(f"FAIL NetCDF {label}: expected {status} and {texts}, got {result.returncode}: {output}")
 
     (root / "ref/eta.data").touch()
     (root / "cand/eta.data").touch()
-    check("no module without NetCDF", 0, "2 files identical.", isolated=True)
+    check("no module without NetCDF", 0, isolated=True)
     (root / "ref/eta.data").unlink()
     (root / "cand/eta.data").unlink()
     write_file(cand)
@@ -104,7 +126,7 @@ def verify(root):
     check("only reference state", 1, "file missing from the candidate")
     for key in ("", "layout", "build_user", "build_host", "build_date"):
         write_file(cand, key)
-        check(key or "NetCDF alone", 0, "compare: 1 monitor lines and 2 files identical.")
+        check(key or "NetCDF alone", 0)
     check("reader missing", 2, "netCDF4", isolated=True)
     for change, field in (("units", "attribute units"), ("missing units", "attribute units"),
                           ("added", "attribute extra"), ("levels", "attribute levels"),
@@ -131,6 +153,17 @@ def verify(root):
     write_file(ref, "large")
     write_file(cand, "tail")
     check("last block", 1, "seq")
+    shadowed_file(ref)
+    shadowed_file(cand, reverse=True)
+    check("dimension creation order does not matter", 0)
+    shadowed_file(cand, local=True)
+    check("same-length dimension in another group", 1, "variable /tile/temp")
+    for width in (2, 5):
+        shadowed_file(ref, width=width)
+        shadowed_file(cand, width=width)
+        check(f"inherited dimension shadowed by length {width}", 0)
+        shadowed_file(cand, width=width, tail=4)
+        check(f"last element despite shadow of length {width}", 1, "variable /tile/temp")
     write_file(ref, "checksum")
     write_file(cand, "damaged")
     check("candidate read fails mid-file", 1, "candidate", "payload")
