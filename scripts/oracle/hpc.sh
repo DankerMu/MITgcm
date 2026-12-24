@@ -179,6 +179,12 @@ finish() {
   rc=$?
   [ "$rc" -ne 255 ] || die "the SSH connection failed while reading the $record; $retry"
   [ "$rc" -eq 0 ] || data=""
+  # Earlier oracle-ref jobs stored this message under the pin as if it were
+  # a comparison. Their logs repeat the same spurious PASS. Match the stored
+  # commit, since the current pin may already have moved.
+  if [ "$mode" = result ] && [ "$data" = "PASS"$'\n'"reference for $exp at $sha is ready" ]; then
+    data=""
+  fi
   status=$(printf '%s\n' "$data" | sed -n 1p)
   detail=$(printf '%s\n' "$data" | sed -n 2p | redact) || die "cannot redact the $record"
   if [ "$mode" = ref ]; then
@@ -188,6 +194,9 @@ finish() {
     exit 0
   fi
   [ -n "$detail" ] || status=""
+  if [ "$mode" = result ] && [ -n "$status" ]; then
+    print_log "tail -n 25"
+  fi
   case "$status" in
     PASS) echo "oracle: PASS — $detail"; exit 0 ;;
     FAIL) echo "oracle: FAIL — $detail" >&2; exit 1 ;;
@@ -206,7 +215,6 @@ print_log() {
 }
 
 if [ "$mode" = result ]; then
-  print_log "tail -n 25"
   finish
 fi
 

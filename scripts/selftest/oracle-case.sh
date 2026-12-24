@@ -32,6 +32,23 @@ expect_item() {
 expect_item "prepare without a comparison" 0 "=oracle: $item_ref is ready" make -s oracle-ref
 expect_item "no verdict after preparation" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_pin"
 mkdir -p "$item_pin"
+# Before the records were separated, a reference alone could leave a PASS here.
+printf 'PASS\nreference for exp1 at %s is ready\n' "$job_pin" > "$item_pin/verdict"
+printf 'oracle: PASS — reference for exp1 at %s is ready\n' "$job_pin" > "$item_pin/slurm.log"
+cp -R "$item_pin" "$tmp/previous-preparation"
+for item_stage in before after; do
+  if [ "$item_stage" = after ]; then
+    expect_item "prepare over a previous readiness record" 0 "=oracle: $item_ref is ready" make -s oracle-ref
+  fi
+  expect_item "ignore previous readiness $item_stage preparation" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_pin"
+  expect_accept "oracle case: no readiness PASS from the log $item_stage preparation" test "${out#*PASS}" = "$out"
+  expect_accept "oracle case: keep previous files $item_stage preparation" diff -r "$tmp/previous-preparation" "$item_pin"
+done
+item_success="exp1: candidate $job_pin reproduces pin $job_pin — compare: 1 monitor lines and 2 state files identical."
+printf 'PASS\n%s\n' "$item_success" > "$item_pin/verdict"
+echo "comparison log" > "$item_pin/slurm.log"
+expect_item "preserve earlier comparison at the pin" 0 "=comparison log
+=oracle: PASS — $item_success" bash "$hpc" result exp1 "$job_pin"
 printf 'FAIL\noriginal disagreement\n' > "$item_pin/verdict"
 echo original > "$item_pin/slurm.log"
 : > "$JOB_BUILDS"
@@ -53,6 +70,9 @@ compare_item() {
   local label="$1" code="$2" line="=oracle: $3 — experiment=exp1 input=input runmode=single candidate=$4 pin=$item_reference files=$5 — $6"
   expect_item "$label" "$code" "$line" bash "$hpc" compare exp1 "$4" input single
   expect_item "$label readback" "$code" "$line" bash "$hpc" result exp1 "$4"
+  if [ "$code" -eq 1 ]; then # make maps a recipe's exit 1 to exit 2
+    expect_item "$label readback by revision through make" 2 "$line" make -s compare-result REV="$4"
+  fi
 }
 item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidate=$job_same pin=$job_pin files=2 — exp1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 2 state files identical."
 expect_item "defaults" 0 "$item_pass" make -s compare
