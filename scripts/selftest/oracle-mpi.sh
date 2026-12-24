@@ -7,6 +7,10 @@ mpi_pkg="$job_root/openmpi"
 mkdir "$mpi_pkg"
 cat > "$mpi_pkg/mpirun" <<'STUB'
 #!/bin/sh
+if [ -n "${JOB_OVERRIDES:-}" ]; then
+  [ "$SLURM_JOB_NAME" = fixture ] || exit 1
+  [ -z "${OPAL_LIBDIR:-}${OPAL_PKGDATADIR:-}${OPAL_DESTDIR:-}" ] || exit 1
+fi
 if [ "$1" = --version ]; then
   if [ "$JOB_MPI_VERSION" = broken ]; then echo "partial version"; exit 1; fi
   echo "mpirun (Open MPI) $JOB_MPI_VERSION"
@@ -72,6 +76,25 @@ mpi_silent=$job_sha
 candidate_job mpi-warning input/warning yes
 mpi_warning=$job_sha
 
+# Exercise both spellings read by opal_wrapper, plus installation overrides.
+mpi_external_job() {
+  local key
+  local -x JOB_OVERRIDES=1 SLURM_JOB_NAME=fixture
+  for key in OMPI_{,MPI}{CC,CXX,FC,F77,CFLAGS,CXXFLAGS,FCFLAGS,FFLAGS,CPPFLAGS,LDFLAGS,LIBS} \
+    OPAL_{PREFIX,EXEC_PREFIX,DESTDIR,BINDIR,SBINDIR,LIBEXECDIR,DATAROOTDIR,DATADIR,SYSCONFDIR,SHAREDSTATEDIR} \
+    OPAL_{LOCALSTATEDIR,LIBDIR,INCLUDEDIR,INFODIR,MANDIR,PKGDATADIR,PKGLIBDIR,PKGINCLUDEDIR}; do
+    local -x "$key=override"
+  done
+  run_job compare "$job_same"
+}
+fresh_job overrides
+expect_job "single retains its environment" 0 PASS "runmode=single" "ref cand" "" mpi_external_job
+job_runmode=mpi
+expect_job "MPI isolates both builds" 0 PASS "files=28" "ref cand" "$job_built" mpi_external_job
+expect_job "clean MPI reuses that reference" 0 PASS "files=28" cand "$job_cached" run_job compare "$job_same"
+expect_job "MPI isolates a cached comparison" 0 PASS "files=28" cand "$job_cached" mpi_external_job
+job_runmode=single
+
 fresh_job mpi
 : > "$JOB_LAUNCHES"
 expect_job "single uses original headers and data" 0 PASS "runmode=single" "ref cand" "" run_job compare "$job_same"
@@ -95,6 +118,7 @@ expect_accept "MPI version in fingerprint" grep -Fxq 'MPI version: 4.1.0' "$mpi_
 expect_accept "MPI launcher stdout" grep -Fxq '%MON launcher' "$mpi_cache/output.txt"
 expect_accept "MPI launcher stderr" grep -Fxq 'launcher diagnostic' "$mpi_cache/stderr.txt"
 expect_accept "MPI separate streams in fingerprint" grep -Fxq 'MPI streams: per rank' "$mpi_cache/../../../fingerprint"
+expect_accept "MPI isolated wrappers in fingerprint" grep -Fxq 'MPI wrappers: project settings' "$mpi_cache/../../../fingerprint"
 expect_accept "MPI worker stdout" grep -Fxq 'worker 1' "$mpi_cache/mpi-streams/1/output.txt"
 expect_accept "MPI worker stderr" test "$(cat "$mpi_cache/mpi-streams/1/stderr.txt")" = $'warning A\nwarning B'
 expect_job "MPI cache hit" 0 PASS "files=28" cand "$job_cached" run_job compare "$job_same"
@@ -109,6 +133,14 @@ cp "$mpi_tar" "$mpi_tar.saved"
 mpi_builds="$job_dir/openmpi/builds"
 expect_accept "same install used once" test "$(cat "$mpi_builds")" = building
 expect_accept "MPI used allocated cores" grep -Fxq -- -j2 "$job_dir"/openmpi/*/bin/jobs
+mpi_lib=$(echo "$job_dir"/openmpi/*/lib/libmpi.so)
+cp "$mpi_lib" "$tmp/intact-library" || exit 1
+echo changed > "$mpi_lib"
+expect_accept "MPI damaged bytes preserve size" test "$(wc -c < "$mpi_lib")" -eq "$(wc -c < "$tmp/intact-library")"
+expect_job "MPI corrupt library" 2 ERROR "Open MPI" "" "" run_job compare "$job_same"
+expect_job "MPI corrupt library during preparation" 2 unavailable "Open MPI" "" "" run_job ref "$job_pin"
+mv "$tmp/intact-library" "$mpi_lib" || exit 1
+expect_job "MPI restored library" 0 PASS "files=28" cand "$job_cached" run_job compare "$job_same"
 JOB_COMPILER=14.2
 expect_job "MPI different compiler" 0 PASS "files=28" "ref cand" "project Open MPI $mpi_version built" run_job compare "$job_same"
 JOB_COMPILER=13.3.0

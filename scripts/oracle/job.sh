@@ -103,6 +103,7 @@ fingerprint() {
   if [ "$RUNMODE" = mpi ]; then
     echo "project Open MPI: $mpi_key"
     echo "MPI version: $mpi_version"
+    echo "MPI wrappers: project settings" # earlier builds could inherit site compiler and link flags
     echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
   fi
 }
@@ -261,7 +262,11 @@ case "$RUNMODE" in
       give_up "project Open MPI preparation failed: ${mpi_install:-installer unavailable}"
     read -r mpi_action mpi_key <<< "$mpi_install"
     [[ $mpi_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid Open MPI installation"
-    unset OPAL_PREFIX OMPI_CC OMPI_FC OMPI_F77 OMPI_CXX
+    # opal_wrapper prefers OMPI_MPI<field> over OMPI_<field>. Both override
+    # the wrapper data, whose location can itself be redirected by OPAL.
+    unset OMPI_{,MPI}{CC,CXX,FC,F77,CFLAGS,CXXFLAGS,FCFLAGS,FFLAGS,CPPFLAGS,LDFLAGS,LIBS}
+    unset OPAL_{PREFIX,EXEC_PREFIX,DESTDIR,BINDIR,SBINDIR,LIBEXECDIR,DATAROOTDIR,DATADIR,SYSCONFDIR,SHAREDSTATEDIR}
+    unset OPAL_{LOCALSTATEDIR,LIBDIR,INCLUDEDIR,INFODIR,MANDIR,PKGDATADIR,PKGLIBDIR,PKGINCLUDEDIR}
     export MPI_HOME="$DIR/openmpi/$mpi_key"
     export PATH="$MPI_HOME/bin:$PATH" LD_LIBRARY_PATH="$MPI_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export MPI_INC_DIR="$MPI_HOME/include" CC="$MPI_HOME/bin/mpicc" FC="$MPI_HOME/bin/mpif77" F90C="$MPI_HOME/bin/mpif90"

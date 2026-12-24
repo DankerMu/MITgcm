@@ -141,6 +141,10 @@ case " $options " in
     [ "$MPI_INC_DIR" = "$MPI_HOME/include" ] && [ "${LD_LIBRARY_PATH%%:*}" = "$MPI_HOME/lib" ] || exit 1
     [ "$CC $FC $F90C" = "$MPI_HOME/bin/mpicc $MPI_HOME/bin/mpif77 $MPI_HOME/bin/mpif90" ] || exit 1
     [ "$(command -v mpirun)" = "$MPI_HOME/bin/mpirun" ] || exit 1
+    if [ -n "${JOB_OVERRIDES:-}" ]; then
+      [ "$SLURM_JOB_NAME" = fixture ] || exit 1
+      if env | grep -Eq '^(OMPI_|OPAL_).*=[[:alnum:]]*override$'; then exit 1; fi
+    fi
     mods=${1#-mods=}
     first=${mods%% *}
     [ "$1" = "-mods=$first ../code" ] || exit 1
@@ -148,7 +152,8 @@ case " $options " in
       [ -L "$first/$header" ] && cmp "$first/$header" "../code/${header}_mpi" || exit 1
     done
     touch mpi-build ;;
-  *) [ "$1" = -mods=../code ] && [ "$(cat ../code/CPP_EEOPTIONS.h)" = regular ] || exit 1 ;;
+  *) [ "$1" = -mods=../code ] && [ "$(cat ../code/CPP_EEOPTIONS.h)" = regular ] || exit 1
+    [ -z "${JOB_OVERRIDES:-}" ] || [ "$OMPI_MPIFC" = override ] || exit 1 ;;
 esac
 shift 2
 for option in "$@"; do
