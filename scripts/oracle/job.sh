@@ -186,8 +186,16 @@ build_and_run "$work/cand" || { verdict FAIL "the candidate build or run failed"
 summary=$(python3 "$JOBDIR/compare-runs.py" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
 rc=$?
 printf '%s\n' "$summary"
-case "$rc" in
-  0) verdict PASS "$EXP: candidate $CAND reproduces pin $PIN — $(printf '%s' "$summary" | tail -1)"; exit 0 ;;
-  1) verdict FAIL "$EXP: candidate $CAND differs from pin $PIN"; exit 1 ;;
-  *) verdict ERROR "$EXP: the comparator could not compare the runs"; exit 2 ;;
-esac
+# The status alone proves nothing: python3 exits 0 on an empty file and 1 on a
+# crash. Both texts are printed by compare-runs.py; change them there and here.
+last=$(printf '%s' "$summary" | tail -1)
+identical='^compare: [0-9]+ monitor lines and [0-9]+ state files identical[.]$'
+differs='^compare: candidate does not reproduce the reference'
+if [ "$rc" -eq 0 ] && [[ $last =~ $identical ]]; then
+  verdict PASS "$EXP: candidate $CAND reproduces pin $PIN — $last"
+  exit 0
+elif [ "$rc" -eq 1 ] && printf '%s\n' "$summary" | grep -q "$differs"; then
+  verdict FAIL "$EXP: candidate $CAND differs from pin $PIN"
+  exit 1
+fi
+give_up "$EXP: the comparator could not compare the runs"
