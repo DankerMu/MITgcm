@@ -99,7 +99,27 @@ fingerprint() {
   statuses=("${PIPESTATUS[@]}") # unread, every optfile would have the same checksum
   [ "${statuses[0]}" -eq 0 ] || return 1
   echo "genmake2 flags: $GENMAKE_FLAGS"
+  echo "run mode: $RUNMODE"
+  [ "$RUNMODE" != mpi ] || echo "MPI version: $mpi_version"
 }
+
+# testreport reads the fixed-form integer assignments. Check both revisions
+# before building either, even when a cached reference needs no checkout.
+mpi_ranks() (
+  set -o pipefail
+  git --git-dir="$DIR/repo.git" show "$1:verification/$EXP/code/SIZE.h_mpi" | awk '
+    /^     &[[:blank:]]*nP[xy][[:blank:]]*=/ {
+      axis = ($0 ~ /nPx/) ? "x" : "y"
+      sub(/^[^=]*=[[:blank:]]*/, "")
+      if ($0 !~ /^[0-9]+[[:blank:]]*,[[:blank:]]*$/ || ++seen[axis] != 1) exit 1
+      n[axis] = $0 + 0
+    }
+    END {
+      ranks = n["x"] * n["y"]
+      if (ranks < 1 || ranks > 2147483647) exit 1 # mpirun takes a positive signed int
+      printf "%d\n", ranks
+    }'
+)
 
 # checkout ROLE SHA — export the tree of SHA to $work/ROLE.
 checkout() {
@@ -115,15 +135,24 @@ checkout() {
   fi
 }
 
-# build_and_run SRC — genmake2, make, link inputs, run, in-tree like testreport's
-# single-process forward test: default code/ and input/, no MPI, no threads.
+# build_and_run SRC RANKS — run in-tree, with MPI overrides ahead of the
+# experiment's ordinary code and input files only for MPI builds.
 # Compiler options come from the optfile plus GENMAKE_FLAGS.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_and_run() {
-  exp_dir="$1/verification/$EXP"
+  local exp_dir="$1/verification/$EXP" ranks="$2" mods=../code flags="$GENMAKE_FLAGS" f name
   (
-    cd "$exp_dir/build" &&
-      ../../../tools/genmake2 -mods=../code "-of=../../../tools/build_options/$OPTFILE" $GENMAKE_FLAGS > genmake.log 2>&1 &&
+    cd "$exp_dir/build" || exit 1
+    if [ "$RUNMODE" = mpi ]; then
+      mkdir ../mpi-mods || exit 1
+      for f in ../code/*_mpi; do
+        name=${f##*/}
+        [ -f "$f" ] && ln -s "$f" "../mpi-mods/${name%_mpi}" || exit 1
+      done
+      mods="../mpi-mods ../code"
+      flags="-mpi $flags"
+    fi
+    ../../../tools/genmake2 "-mods=$mods" "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.log 2>&1 &&
       make depend > depend.log 2>&1 &&
       make "-j$NJOBS" > make.log 2>&1
   ) || {
@@ -133,23 +162,44 @@ build_and_run() {
   }
   (
     cd "$exp_dir/run" || exit 1
+    if [ "$RUNMODE" = mpi ]; then
+      for f in ../input/*.mpi; do
+        [ -f "$f" ] || continue
+        name=${f##*/}
+        ln -s "$f" "./${name%.mpi}" || exit 1
+      done
+    fi
     for f in ../input/*; do
-      name=$(basename "$f")
+      name=${f##*/}
       if [ ! -d "$f" ] && [ ! -r "$name" ]; then
-        ln -sf "$f" "$name"
+        ln -s "$f" "./$name" || exit 1
       fi
     done
     if [ -x ./prepare_run ]; then
       ./prepare_run > prepare_run.log 2>&1
     fi
     ulimit -s unlimited 2>/dev/null
-    ../build/mitgcmuv > output.txt 2> stderr.txt
-  )
-  if ! grep -q 'PROGRAM MAIN: Execution ended Normally' "$exp_dir/run/output.txt" 2>/dev/null; then
+    if [ "$RUNMODE" = mpi ]; then
+      # dome uses twelve processes on an eight-core allocation.
+      mpirun --oversubscribe -np "$ranks" ../build/mitgcmuv
+    else
+      ../build/mitgcmuv
+    fi > output.txt 2> stderr.txt
+    rc=$?
+    if [ "$rc" -ne 0 ]; then echo "oracle: $RUNMODE exit $rc" >&2; exit 1; fi
+    for ((rank=0; rank<ranks; rank++)); do
+      name=output.txt
+      if [ "$RUNMODE" = mpi ]; then printf -v name 'STDOUT.%04d' "$rank"; fi
+      if [ ! -f "$name" ] || [ -L "$name" ] || ! grep -Fq 'PROGRAM MAIN: Execution ended Normally' "$name"; then
+        echo "oracle: no normal end in $name" >&2
+        exit 1
+      fi
+    done
+  ) || {
     echo "oracle: run did not end normally in $exp_dir/run; last lines of output.txt and stderr.txt:" >&2
     tail -n 10 "$exp_dir/run/output.txt" "$exp_dir/run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
     return 1
-  fi
+  }
 }
 
 # store RUN — copy the run directory RUN, subdirectories included since the
@@ -170,7 +220,19 @@ store() {
 }
 
 echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
-[ "$INPUT" = input ] && [ "$RUNMODE" = single ] || give_up "unsupported input or run mode"
+[ "$INPUT" = input ] || give_up "unsupported input or run mode"
+ref_ranks=1 cand_ranks=1
+case "$RUNMODE" in
+  single) ;;
+  mpi)
+    ref_ranks=$(mpi_ranks "$PIN") || give_up "missing or invalid code/SIZE.h_mpi at $PIN"
+    if [ "$MODE" = compare ]; then
+      cand_ranks=$(mpi_ranks "$CAND") || give_up "missing or invalid code/SIZE.h_mpi at $CAND"
+    fi
+    mpi_version=$(mpirun --version) && [[ $mpi_version = *[![:space:]]* ]] || give_up "cannot read MPI version"
+    ;;
+  *) give_up "unsupported input or run mode" ;;
+esac
 
 work=$(mktemp -d "$DIR/src/job.XXXXXX") || give_up "could not create a directory for the checkouts"
 
@@ -183,7 +245,7 @@ if [ -d "$entry" ]; then
   echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
 else
   checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"
-  build_and_run "$work/ref" || give_up "the reference build or run failed"
+  build_and_run "$work/ref" "$ref_ranks" || give_up "the reference build or run failed"
   store "$work/ref/verification/$EXP/run"
   echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
 fi
@@ -195,7 +257,7 @@ fi
 
 # ── Candidate: always a fresh checkout, build and run ──────────
 checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
-build_and_run "$work/cand" || { verdict FAIL "the candidate build or run failed"; exit 1; }
+build_and_run "$work/cand" "$cand_ranks" || { verdict FAIL "the candidate build or run failed"; exit 1; }
 
 files=unknown # until the comparator reports how many files it compared
 summary=$(python3 "$JOBDIR/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/verification/$EXP/run" 2>&1)

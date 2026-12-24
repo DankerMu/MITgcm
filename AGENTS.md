@@ -85,7 +85,7 @@ Run `make setup` once after clone: hooks on, push to upstream off, `gh` default 
 | Run all static guards / measure C++ line coverage / prove the guards work | `make check` / `make coverage` / `make test-guardrails` |
 | Format C++ / check format | `make fmt` / `make fmt-check` |
 | Size and complexity / duplicate and dead code | `make lint` / `make anti-drift` |
-| Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept optional `EXP=<experiment> INPUT=input RUNMODE=single`, defaulting to the smoke case) |
+| Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept optional `EXP=<experiment> INPUT=input RUNMODE=single` or `RUNMODE=mpi`, defaulting to the single-process smoke case) |
 | Compare a commit / read its stored verdict without submitting a job | `make compare` / `make compare-result` (both also accept `REV=<commit>`, default `HEAD`) |
 
 All commands route through the root `Makefile`. No dev server, type-check, unit-test or local build target exists; add one to the `Makefile` when its tool lands, never as an ad-hoc command.
@@ -107,7 +107,7 @@ All commands route through the root `Makefile`. No dev server, type-check, unit-
 | Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
 
 - Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`.
-- Compare proves pure-Fortran parity for the main input set in single-process mode. The reference must have monitor lines and at least one `.data`, `.meta` or `.nc` file. No hybrid build exists yet (see the contract below).
+- Compare checks pure Fortran on the main input set. Reference monitor lines must appear in `output.txt` (single) or `STDOUT.0000` (MPI), with at least one `.data`, `.meta` or `.nc` file. No hybrid build exists yet (see the contract below).
 - A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 
 ## Source of Truth & Refactor Contract
@@ -309,7 +309,7 @@ Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.
 
 ### Known blind spots (handed to review)
 
-- Compare covers only the experiments run, single process, no MPI or threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
+- Compare covers only the experiments run, single process or MPI without threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.

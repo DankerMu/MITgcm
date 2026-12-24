@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """compare-runs.py — compare: a candidate run directory reproduces the reference.
 
-usage: compare-runs.py single <reference-run-dir> <candidate-run-dir>
+usage: compare-runs.py {single|mpi} <reference-run-dir> <candidate-run-dir>
 
 Compare regular files by relative path and byte content. In standard output
 and error, compare every line except for timing and build identity values.
@@ -16,6 +16,7 @@ import stat
 import sys
 
 STDOUT_NAME = "output.txt"
+MONITOR_FILE = {"single": STDOUT_NAME, "mpi": "STDOUT.0000"}
 MONITOR_TAG = b"%MON"
 STATE_SUFFIXES = (".data", ".meta", ".nc")
 # Checkout metadata and the harness's own preparation log are not model output.
@@ -117,15 +118,15 @@ def differences(ref_dir, cand_dir, reference, candidate, paired):
             yield f"{name}  file differs byte-for-byte"
 
 
-def compare_runs(ref_dir, cand_dir):
+def compare_runs(ref_dir, cand_dir, monitor):
     reference = classify(ref_dir)
     candidate = classify(cand_dir)
-    if STDOUT_NAME not in reference:
-        return fail_usage(f'reference run has no {STDOUT_NAME}: "{ref_dir}"')
-    with open(os.path.join(ref_dir, STDOUT_NAME), "rb") as output:
+    if monitor not in reference:
+        return fail_usage(f'reference run has no {monitor}: "{ref_dir}"')
+    with open(os.path.join(ref_dir, monitor), "rb") as output:
         ref_mon = sum(MONITOR_TAG in line for line in output)
     if not ref_mon:
-        return fail_usage(f'reference {STDOUT_NAME} has no "{MONITOR_TAG.decode()}" lines — nothing would be compared')
+        return fail_usage(f'reference {monitor} has no "{MONITOR_TAG.decode()}" lines — nothing would be compared')
     if not any(name.endswith(STATE_SUFFIXES) for name in reference):
         return fail_usage("reference run has no .data/.meta/.nc state files — nothing would be compared")
 
@@ -155,11 +156,11 @@ def compare_runs(ref_dir, cand_dir):
 
 def main(argv):
     if len(argv) != 4:
-        return fail_usage("usage: compare-runs.py single <reference-run-dir> <candidate-run-dir>")
-    if argv[1] != "single":
+        return fail_usage("usage: compare-runs.py {single|mpi} <reference-run-dir> <candidate-run-dir>")
+    if argv[1] not in MONITOR_FILE:
         return fail_usage(f"unsupported run mode: {argv[1]}")
     try:
-        return compare_runs(argv[2], argv[3])
+        return compare_runs(argv[2], argv[3], MONITOR_FILE[argv[1]])
     except (OSError, ValueError) as error:
         return fail_usage(str(error))
 

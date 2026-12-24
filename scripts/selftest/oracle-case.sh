@@ -77,6 +77,13 @@ compare_item() {
 item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidate=$job_same pin=$job_pin files=4 — exp1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 4 files identical."
 expect_item "defaults" 0 "$item_pass" make -s compare
 expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
+item_mpi="${item_pass//single/mpi}"
+item_mpi="${item_mpi/files=4/files=16}"
+item_mpi="${item_mpi/4 files/16 files}"
+expect_item "MPI comparison" 0 "$item_mpi" make -s compare RUNMODE=mpi
+expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready" make -s oracle-ref RUNMODE=mpi
+expect_item "MPI readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
+expect_item "single readback after MPI" 0 "$item_pass" make -s compare-result
 expect_item "select another experiment" 0 "${item_pass//exp1/exp2}" make -s compare EXP=exp2
 expect_item "read another experiment" 0 "${item_pass//exp1/exp2}" make -s compare-result EXP=exp2
 expect_item "prepare another experiment" 0 "=oracle: ${item_ref/exp1/exp2} is ready" make -s oracle-ref EXP=exp2
@@ -86,7 +93,7 @@ compare_item "incomplete comparison" 2 ERROR "$job_pipe" unknown "exp1: the comp
 expect_item "comparison dropped" 2 "make compare-result EXP=exp1 INPUT=alt RUNMODE=mpi REV=$job_different" \
   STUB_ACTION=drop bash "$hpc" compare exp1 "$job_different" alt mpi
 
-for item_pair in alt/single input/mpi input/unknown; do
+for item_pair in alt/single input/mth input/unknown; do
   item_input=${item_pair%/*} item_mode=${item_pair#*/}
   item_id="exp1 input=$item_input runmode=$item_mode"
   item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — unsupported input or run mode"
