@@ -122,6 +122,10 @@ expect_accept "MPI isolated wrappers in fingerprint" grep -Fxq 'MPI wrappers: pr
 expect_accept "MPI worker stdout" grep -Fxq 'worker 1' "$mpi_cache/mpi-streams/1/output.txt"
 expect_accept "MPI worker stderr" test "$(cat "$mpi_cache/mpi-streams/1/stderr.txt")" = $'warning A\nwarning B'
 expect_job "MPI cache hit" 0 PASS "files=28" cand "$job_cached" run_job compare "$job_same"
+expect_job "MPI disabled package in candidate" 1 FAIL "genmake2 disabled packages: mnc" "" \
+  "genmake2 disabled packages: mnc" run_job compare "$job_disabled"
+expect_job "MPI disabled package in reference" 2 ERROR "genmake2 disabled packages: mnc" "" \
+  "genmake2 disabled packages: mnc" submit_job "$job_dir" exp1 "$job_disabled" "$job_same" fixture_a 2 compare ""
 expect_job "MPI changed candidate layout" 1 FAIL "differs from pin" cand "STDOUT.0011  file missing" run_job compare "$mpi_other"
 expect_accept "MPI reads candidate layout" test "$(tail -1 "$JOB_LAUNCHES")" = 12
 expect_job "MPI nonzero rank diagnostic" 1 FAIL "differs from pin" cand "STDERR.0004  line 1 differs" run_job compare "$mpi_warning"

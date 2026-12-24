@@ -99,6 +99,7 @@ fingerprint() {
   statuses=("${PIPESTATUS[@]}") # unread, every optfile would have the same checksum
   [ "${statuses[0]}" -eq 0 ] || return 1
   echo "genmake2 flags: $GENMAKE_FLAGS"
+  echo "genmake2: reject disabled packages" # cached outputs from unchecked builds are not evidence
   echo "run mode: $RUNMODE"
   if [ "$RUNMODE" = mpi ]; then
     echo "project Open MPI: $mpi_key"
@@ -156,9 +157,29 @@ launch_mpi() {
   ' mitgcm-rank "$1"
 }
 
+# check_packages LOG — genmake2 can remove several requested packages and
+# still exit zero. Return their names on a single line for the stored record.
+check_packages() {
+  local disabled
+  if [ ! -f "$1" ] || [ -L "$1" ] || [ ! -s "$1" ] ||
+    ! disabled=$(LC_ALL=C awk -F '"' '
+      /^[[:space:]]*Due to this failure, the "[^"]+" package is now DISABLED[.][[:space:]]*$/ {
+        printf "%s%s", separator, $2
+        separator = ", "
+      }' "$1"); then
+    echo "cannot read genmake.out"
+    return 1
+  fi
+  if [ -n "$disabled" ]; then
+    echo "genmake2 disabled packages: $disabled"
+    return 1
+  fi
+}
+
 # build_and_run SRC RANKS — run in-tree, with MPI overrides ahead of the
 # experiment's ordinary code and input files only for MPI builds.
-# Compiler options come from the optfile plus GENMAKE_FLAGS.
+# Compiler options come from the optfile plus GENMAKE_FLAGS. build_problem
+# carries a configuration failure to both the verdict and preparation paths.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_and_run() {
   local exp_dir="$1/verification/$EXP" ranks="$2" mods=../code flags="$GENMAKE_FLAGS" f name
@@ -173,14 +194,23 @@ build_and_run() {
       mods="../mpi-mods ../code"
       flags="-mpi $flags"
     fi
-    ../../../tools/genmake2 "-mods=$mods" "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.log 2>&1 &&
+    # genmake2 deletes and recreates its own genmake.log during startup.
+    ../../../tools/genmake2 "-mods=$mods" "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.out 2>&1
+  )
+  local genmake_status=$?
+  if ! build_problem=$(check_packages "$exp_dir/build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
+    cd "$exp_dir/build" &&
       make depend > depend.log 2>&1 &&
       make "-j$NJOBS" > make.log 2>&1
-  ) || {
-    echo "oracle: build failed in $exp_dir/build; last lines of the logs:" >&2
-    tail -n 15 "$exp_dir/build/genmake.log" "$exp_dir/build/make.log" 2>/dev/null | sed 's/^/  /' >&2
+  ); then
+    echo "oracle: build failed in $exp_dir/build" >&2
+    if [ -n "$build_problem" ]; then
+      echo "  $build_problem" >&2
+    else
+      tail -n 15 "$exp_dir/build/genmake.out" "$exp_dir/build/make.log" 2>/dev/null | sed 's/^/  /' >&2
+    fi
     return 1
-  }
+  fi
   (
     cd "$exp_dir/run" || exit 1
     if [ "$RUNMODE" = mpi ]; then
@@ -288,7 +318,7 @@ if [ -d "$entry" ]; then
   echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
 else
   checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"
-  build_and_run "$work/ref" "$ref_ranks" || give_up "the reference build or run failed"
+  build_and_run "$work/ref" "$ref_ranks" || give_up "the reference build or run failed${build_problem:+: $build_problem}"
   store "$work/ref/verification/$EXP/run"
   echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
 fi
@@ -300,7 +330,10 @@ fi
 
 # ── Candidate: always a fresh checkout, build and run ──────────
 checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
-build_and_run "$work/cand" "$cand_ranks" || { verdict FAIL "the candidate build or run failed"; exit 1; }
+build_and_run "$work/cand" "$cand_ranks" || {
+  verdict FAIL "the candidate build or run failed${build_problem:+: $build_problem}"
+  exit 1
+}
 
 files=unknown # until the comparator reports how many files it compared
 summary=$(python3 "$JOBDIR/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
