@@ -12,13 +12,29 @@ struct Test {
 static std::vector<Test> tests;
 static const char *current = nullptr; // null while no test is running
 static bool current_failed = false;
+
+namespace {
+struct Registration {
+  Registration(const char *name, void (*body)()) { tests.push_back({name, body}); }
+};
+} // namespace
 } // namespace check
 
-// TEST(name) { ... } registers one test.
+// TEST(name) { ... } registers one test in declaration order. The call operator
+// has no function name to hide a free function. Keep registration objects out of
+// the body's lookup scope and both implementation namespaces local to the file.
 #define TEST(name)                                                                                 \
-  static void test_##name();                                                                       \
-  static const bool registered_##name = (check::tests.push_back({#name, test_##name}), true);      \
-  static void test_##name()
+  namespace {                                                                                      \
+  namespace check_cases {                                                                          \
+  struct TestCase##name {                                                                          \
+    void operator()() const;                                                                       \
+  };                                                                                               \
+  }                                                                                                \
+  namespace check_registrations {                                                                  \
+  const ::check::Registration registered_##name{#name, [] { check_cases::TestCase##name{}(); }};   \
+  }                                                                                                \
+  }                                                                                                \
+  void check_cases::TestCase##name::operator()() const
 
 // A CHECK that does not hold fails the current test, which runs on. The body stays in the macro:
 // the dead-code guard reports a function that only a macro calls. The line goes to stderr, which
