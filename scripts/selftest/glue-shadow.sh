@@ -73,11 +73,8 @@ git rm -qf "$glue_file" "$glue_dir/bridge.F" || exit 1
 expect_exact "glue: staged removal" 0 "4 files checked" bash "$glue_guard" --staged
 printf 'invalid index\n' > "$tmp/glue-index"
 expect_exact "glue: unreadable index" 2 "git ls-files" env GIT_INDEX_FILE="$tmp/glue-index" bash "$glue_guard"
+expect_missing_keys "$glue_guard" stack.cxx_root stack.source_layout.fortran_dir code_canonicality.glue_shadow.extensions
 cp constraints.yaml "$tmp/glue.yaml"
-for glue_key in cxx_root fortran_dir extensions; do
-  sed "/^  *$glue_key: /d" "$tmp/glue.yaml" > constraints.yaml
-  expect_exact "glue: missing $glue_key" 2 "$glue_key" bash "$glue_guard"
-done
 sed 's/^    extensions: .*/    extensions: []/' "$tmp/glue.yaml" > constraints.yaml
 expect_exact "glue: empty extension list" 2 "invalid glue_shadow.extensions" bash "$glue_guard"
 cp "$tmp/glue.yaml" constraints.yaml
