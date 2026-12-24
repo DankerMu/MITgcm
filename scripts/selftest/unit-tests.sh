@@ -6,7 +6,7 @@
 # $repo_root, counters and helpers, and leaves the fixture as it found it.
 # Names defined here start with unit_, plus expect_unit.
 
-unset CXX # so that the default compiler is what the cases use
+unset CXX CXXFLAGS GCOV # so that the default tools and flags are what the cases use
 ulimit -c 0 # with core dumps on, the abort in U8 leaves a file "core" in the fixture
 
 # expect_unit NAME STATUS TEXTS [VAR=VALUE...] — expect_exact on the script, run
@@ -110,6 +110,13 @@ unit_test broken_test.cpp <<< '#error "broken"'
 expect_unit "U7 a file that does not compile" 1 "cxx/test/broken_test.cpp: did not compile"
 
 unit_fresh
+echo "int unused() { return 1 }" > cxx/src/typo.cpp
+unit_test typo_test.cpp <<< "TEST(passes) { CHECK(1 == 1); }"
+expect_unit "U26 a broken paired source the test does not use" 1 "cxx/test/typo_test.cpp: did not compile"
+expect_accept "unit tests: U26 no link is attempted after it" test "${out#*typo.o}" = "$out"
+rm -f cxx/src/typo.cpp
+
+unit_fresh
 unit_test aborts_test.cpp << 'CPP'
 #include <cstdlib>
 TEST(aborts) {
@@ -183,6 +190,23 @@ TEST(advances) {
 CPP
 expect_unit "U10 paired source on a replaced extern C function" 0 "=1 tests, 0 failed"
 rm -f cxx/src/stepper.hpp cxx/src/stepper.cpp
+
+# Link order is the order of the initialisers here; a glob in C puts table.o first.
+unit_fresh
+cat > cxx/src/table.cpp << 'CPP'
+extern "C" int kernel_();
+static int start = kernel_();
+int first() { return start; }
+CPP
+unit_test table_test.cpp << 'CPP'
+#include <cstdlib>
+static int canned = std::atoi("7");
+extern "C" int kernel_() { return canned; }
+int first();
+TEST(holds) { CHECK(first() == 7); }
+CPP
+expect_unit "U27 the test is linked before its paired source" 0 "=1 tests, 0 failed" LC_ALL=C
+rm -f cxx/src/table.cpp
 
 unit_fresh
 unit_test one_test.cpp <<< 'extern "C" int kernel_() { return 1; } TEST(one) { CHECK(kernel_() == 1); }'

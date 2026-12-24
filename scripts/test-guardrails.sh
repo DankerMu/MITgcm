@@ -627,6 +627,9 @@ rm -f .hpc.names
 # ── C++ unit tests ─────────────────────────────────────────────
 . "$repo_root/scripts/selftest/unit-tests.sh" || { echo "FATAL: the unit test cases did not run" >&2; exit 1; }
 
+# ── C++ line coverage ──────────────────────────────────────────
+. "$repo_root/scripts/selftest/coverage.sh" || { echo "FATAL: the coverage cases did not run" >&2; exit 1; }
+
 # ── 18. Every violation is gone again ──────────────────────────
 expect_accept "all guards (clean tree after the violations were removed)" make -s check
 

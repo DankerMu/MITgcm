@@ -28,6 +28,7 @@ Minimal mergeable slice: 任务 1.1 的脱敏先合并。它只改 `hpc.sh` 的�
 - [ ] 2.3 `Makefile`、`hpc.sh`、`job.sh`：`make compare`、`make compare-result`、`make oracle-ref` 三个目标贯通 `EXP=`、`INPUT=`、`RUNMODE=`（前两个另有 `REV=`），缺省值相同：冒烟实验、主输入集、`single`、当前提交（耦合实验缺省取 `coupled`，在第 11 组加入）。写结论的只有 `compare`（`make sweep` 在第 12 组加入，写的是同一处）；`compare-result` 不提交作业，只返回所指明对拍项的结论；`oracle-ref` 只为所指明的实验、输入集、运行方式准备参考输出，只写参考输出缓存和自己的准备记录（按实验、输入集、运行方式、锁定版本存放，与结论分开），不写、不覆盖、不删除任何结论，以退出码 0 或 2 报告参考是否就绪，输出不用 `PASS`、`FAIL`、`ERROR`，提交作业前先删掉自己上一次的准备记录；等待作业时连接断开，`compare` 的提示指向 `make compare-result`，`oracle-ref` 的提示指向重新运行 `make oracle-ref`。本组只实现主输入集与 `single`，其它取值下 `compare` 的结论为 `ERROR`，`oracle-ref` 以退出码 2 结束并说明原因；结论行写明实验、输入集、运行方式、候选、锁定版本和文件数。验证：夹具用例（沿用任务 1.1 的桩 ssh，另加桩 sbatch，驱动真实的 `hpc.sh` 和 `job.sh`）“未知运行方式得 `ERROR`、退出码 2”“`compare-result` 重读指定输入集与运行方式的结论且不提交作业”（桩远端目录里预置两个对拍项的结论文件）“该对拍项没有结论而同一候选的其它对拍项有结论时，`compare-result` 得退出码 2”“`oracle-ref` 的输出写明实验、输入集、运行方式和锁定版本，其中没有 `PASS`”“参考构建失败时 `oracle-ref` 得退出码 2，没有写下任何结论文件”“预置 `REV=<锁定版本>` 的 `FAIL` 结论之后，同一实验、输入集、运行方式的 `oracle-ref` 成功，`compare-result REV=<锁定版本>` 仍给出原来那条 `FAIL` 结论行、退出码 1”“从未对拍过时，成功的 `oracle-ref` 之后 `compare-result REV=<锁定版本>` 仍得退出码 2”“`oracle-ref` 等待作业时连接断开，提示指向重新运行 `make oracle-ref`，没有 `compare-result`”“参考已在缓存里、指纹一致时，再运行 `oracle-ref` 不调用构建”“上一次的准备记录是已就绪、这一次的作业没写下记录就结束时，`oracle-ref` 得退出码 2”通过；把 `oracle-ref` 改回在结论的位置写 `PASS` 之后，这两条锁定版本的用例失败
 - [ ] 2.4 集群证据：`make compare`（不带参数）结论为 `PASS`，结论行含输入集与运行方式；紧接着再运行一次，日志显示参考取自缓存；随后 `make compare-result` 给出同一条结论行；再运行 `make oracle-ref`，退出码为 0，输出说明参考已就绪、不含结论，之后 `make compare-result` 仍给出同一条结论行
 - [ ] 2.5 同步 `AGENTS.md` 的 Daily commands 与 Verification Matrix 中 `make compare`、`make compare-result`、`make oracle-ref` 的写法，以及 `constraints.yaml` 的 `verification` 镜像。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
+- [x] 2.6 `job.sh`：只有比对器给出明确结论时才写下 `PASS` 或 `FAIL`（退出码与它自己的结论行都要对得上），否则是 `ERROR`。这条任务不在最初的清单里，由任务 2.2 的评审发现：比对器的文件为空时 `python3` 退出 0，判定器会写下 `PASS`。验证：夹具用例“比对器文件为空，结论为 `ERROR`”“比对器以退出码 1 异常结束而没有不一致结论，结论为 `ERROR`”通过，原有的 `PASS`、`FAIL` 用例不变；集群证据：`make compare`（不带参数）结论为 `PASS`
 
 Suggested fixture level: expanded - 改动判定器的命令行、共享的缓存状态和并发行为
 Minimal mergeable slice: 任务 2.1 的夹具与桩工具先合并。它只动守卫自测，不改判定器行为，能独立保绿，并且是后面所有判定器任务的测试基础
@@ -164,8 +165,8 @@ Minimal mergeable slice: 任务 14.1 的测试入口先合并。它不依赖守�
 
 ## 15. C++ 质量门槛：覆盖率
 
-- [ ] 15.1 `constraints.yaml` 的 `stack.tools.gcovr` 固定 gcovr 的版本，并记录 80% 的门槛；`make coverage` 带覆盖率编译单元测试，用 gcovr 按 `cxx/src` 的每个文件判定；没有被编译到的源文件按 0% 计；`cxx/src` 没有 C++ 源文件时报告 0 个文件并以成功结束。验证：夹具用例“某文件 79% 被拒并指出文件和数值”“全部达标通过”“没被任何测试编译的源文件被拒”“没有 C++ 源文件时报告 0 个文件并通过”通过
-- [ ] 15.2 CI 运行 `make coverage`（Linux、开启 OpenMP）并接入 `All checks passed`；`constraints.yaml` 删除 `coverage_gate` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件（这时 `cxx/src` 里还没有源文件）
+- [x] 15.1 `constraints.yaml` 的 `stack.tools.gcovr` 固定 gcovr 的版本，并记录 80% 的门槛；`make coverage` 带覆盖率编译单元测试，用 gcovr 按 `cxx/src` 的每个文件判定；没有被编译到的源文件按 0% 计；`cxx/src` 没有 C++ 源文件时报告 0 个文件并以成功结束。验证：夹具用例“某文件 79% 被拒并指出文件和数值”“全部达标通过”“没被任何测试编译的源文件被拒”“没有 C++ 源文件时报告 0 个文件并通过”通过
+- [x] 15.2 CI 运行 `make coverage`（Linux、开启 OpenMP）并接入 `All checks passed`；`constraints.yaml` 删除 `coverage_gate` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件（这时 `cxx/src` 里还没有源文件）
 
 Suggested fixture level: compact - 新增独立的检查，不改变既有命令的行为
 Minimal mergeable slice: atomic - 检查脚本、夹具用例和 CI 接入合起来是一个小 PR；分开合并会留下一个不阻塞的门槛

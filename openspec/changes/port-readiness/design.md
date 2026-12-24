@@ -369,7 +369,7 @@ genmake2 的输出里出现“某个包被关闭”的警告时，构建判为�
 - **`USE_GSL_IEEE` 的初始化调用**。保留在 `PROGRAM` 里，位置不变。
 - **读写 COMMON 的访问例程**。启动错误标志、线程数、线程完成标志与屏障、栈上限与信号注册。C++ 不直接碰 COMMON。
 
-线程分发只实现 OpenMP：C++ 打开并行区，每个线程取自己的编号。没开 OpenMP 时不开并行区，像 `main.F` 一样按线程编号从 1 到 `nThreads` 顺序循环。
+线程分发只实现 OpenMP：C++ 打开并行区，每个线程取自己的编号。并行区的区域体只写一个函数调用（D18：区域体里的行测不到覆盖率）。没开 OpenMP 时不开并行区，像 `main.F` 一样按线程编号从 1 到 `nThreads` 顺序循环。
 
 每个线程里的三步都以启动错误标志为条件，与 `main.F` 相同：标志未置位才检查线程数，检查之后仍未置位才调用驱动层，调用之后仍未置位才进入屏障。由此有两条出错分支，都要与参考构建一致：
 
@@ -398,6 +398,8 @@ C++ 驱动通过一组 `extern "C"` 入口调用 Fortran。单元测试链接的
 
 每个测试文件单独构建成一个可执行文件：两个测试会各自提供同一个 Fortran 入口的替身，放不进同一个可执行文件。可执行文件由测试文件和配对的源文件组成，配对按相对路径（`cxx/test/<路径>/<名字>_test.cpp` 配 `cxx/src/<路径>/<名字>.cpp`，没有配对的源文件时只有测试文件），`main` 由那个头文件提供。配对之外的源文件怎么进测试还没有规定，等第一个需要它的文件出现时再定。构建产物放在仓库之外。
 
+每个文件单独编译成目标文件，再链接。编译器在目标文件旁边写下它读了哪些文件（依赖文件）；覆盖率检查靠它判断一个源文件在不在某个测试的构建里。环境变量 `CXXFLAGS` 里的选项加在每条编译和链接命令上，CI 用它打开 OpenMP（`-fopenmp`）。
+
 - **理由**：所有者的决定（不引入第三方库；本机和 CI 都跑）。
 - **备选**：doctest 或 Catch2。所有者否决。
 
@@ -411,7 +413,7 @@ C++ 驱动通过一组 `extern "C"` 入口调用 Fortran。单元测试链接的
 | clang-tidy | 固定版本，经 uvx 运行 | 零告警，含标识符命名检查 | CI，本机 |
 | CodeQL | GitHub 工作流，只分析 `cxx/` | 零结果 | CI |
 
-CI 里覆盖率以 Linux、开启 OpenMP 的构建为准。新门槛都接进汇总作业 `All checks passed`，这样分支保护不用改。gcovr、clang-tidy 的版本固定在 `constraints.yaml` 的 `stack.tools.gcovr`、`stack.tools.clang_tidy`（Python 的 netCDF4 模块在 `stack.tools.netcdf4`）。每条守卫在 `scripts/test-guardrails.sh` 里有双向断言。
+CI 里覆盖率以 Linux、开启 OpenMP 的构建为准。覆盖率检查用 `make test` 的同一个构建脚本，加上 `--coverage`。它只测量编译器在这一次构建里生成了代码的行：头文件里没有被任何测试用到的内联函数和模板、被预处理器去掉的代码（宏在这次构建里没有打开的 `#ifdef` 段）都不计入，既不算执行也不算漏测；名字以 `__` 开头的函数（C++ 的保留名字）gcovr 不报告，也是这样。GCC 在开启 OpenMP 时不报告 `parallel` 区域和 `task` 里面的行（GCC 13.3 实测）：编译器把这样的区域体搬进它自己生成的函数，gcov 不报告这种函数，别的被这样处理的 OpenMP 构造应当一样（没有逐一试）；从区域里调用的函数、函数里孤立的 `critical`、`master`、`single`、`for`、`barrier` 照常测量。所以并行区的区域体只写一个函数调用，要测的代码放在被调用的函数里。两个编译器数出的可执行行有出入（例如名字空间作用域变量的动态初始化那一行，GCC 不报告，Apple clang 报告），贴近门槛的文件以 CI 的结果为准。新门槛都接进汇总作业 `All checks passed`，这样分支保护不用改。gcovr、clang-tidy 的版本固定在 `constraints.yaml` 的 `stack.tools.gcovr`、`stack.tools.clang_tidy`（Python 的 netCDF4 模块在 `stack.tools.netcdf4`）。每条守卫在 `scripts/test-guardrails.sh` 里有双向断言。
 
 **空状态。** 这些门槛在第 14 到 17 组装好，那时 `cxx/src` 里还没有任何 C++ 源文件（第一份在第 21 组）。覆盖率、clang-tidy、CodeQL 三项在没有 C++ 编译单元时都报告 0 个文件并以成功结束；作业照常运行，不是被跳过。CodeQL 对编译型语言在构建里没看到源码时会报错，所以它的作业先数编译单元，为 0 时不启动分析，直接报告 0 个文件。
 

@@ -49,10 +49,14 @@ expect_reject "test pairing: T10 make precommit" "$pairing_line" make -s precomm
 git add cxx/src/print.cpp
 expect_pairing "T3 a source without a test, tracked" 1 "=$pairing_line"
 git reset --quiet -- cxx/src/print.cpp
+echo "// fixture" > cxx/src/print.hpp
+expect_pairing "T3 a source's own header cannot replace its test" 1 "=$pairing_line"
 
 pairing_tree cxx/test/print_test.cpp
-expect_pairing "T4 a test without a source" 1 \
-  "=  cxx/test/print_test.cpp: no source, expected cxx/src/print.cpp or cxx/src/print.hpp"
+pairing_line="  cxx/test/print_test.cpp: no source, expected cxx/src/print.cpp or cxx/src/print.hpp"
+expect_pairing "T4 a test without a source" 1 "=$pairing_line"
+echo "// fixture" > cxx/test/print.hpp
+expect_pairing "T4 a header under test cannot replace a source" 1 "=$pairing_line"
 
 pairing_tree cxx/src/only.hpp cxx/test/only_test.cpp
 expect_pairing "T5 a test paired with a header" 0 "=test-pairing: 0 sources and 1 tests checked, all paired."
@@ -66,8 +70,14 @@ expect_pairing "T7 the same name in different directories" 1 \
 =  cxx/test/x_test.cpp: no source, expected cxx/src/x.cpp or cxx/src/x.hpp"
 
 pairing_tree cxx/src/one.cpp cxx/test/one_test.cpp cxx/test/helper.cpp
-expect_pairing "T8 a .cpp that is not a test, beside a pair" 1 \
-  "=  cxx/test/helper.cpp: not a test, its name must end in _test.cpp"
+pairing_line="  cxx/test/helper.cpp: not a test, its name must end in _test.cpp"
+expect_pairing "T8 a .cpp that is not a test, beside a pair" 1 "=$pairing_line"
+echo "// fixture" > cxx/test/helper.hpp
+expect_pairing "T8 a helper with its own header is still not a test" 1 "=$pairing_line"
+
+pairing_tree cxx/src/two.cpp cxx/test/two_test.cpp cxx/test/two.cpp
+expect_pairing "T17 a .cpp named like a paired source is not a test" 1 \
+  "=  cxx/test/two.cpp: not a test, its name must end in _test.cpp"
 
 # two_test.cpp.cpp begins with the name two.cpp needs: only the exact name counts.
 pairing_tree cxx/src/one.cpp cxx/src/two.cpp cxx/test/a/b/p_test.cpp cxx/test/q_test.cpp \

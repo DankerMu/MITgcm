@@ -48,6 +48,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Static guards
         run: make check
+      - name: Coverage
+        # The gate judges the build with OpenMP on; Apple's clang has none, so a local run cannot.
+        env:
+          CXXFLAGS: -fopenmp
+        run: make coverage
       - name: Guard self-test
         run: make test-guardrails
 

@@ -3,7 +3,11 @@
 # Each test file becomes its own executable, linked with nothing but its paired
 # source: test/<path>/<name>_test.cpp goes with src/<path>/<name>.cpp when that
 # exists. Two tests may therefore define the same extern "C" stand-in for a
-# Fortran entry point.
+# Fortran entry point. CXXFLAGS is added to every compile and link command.
+#
+# usage: run-tests.sh [BUILD]
+# Without an argument the build goes to a temporary directory, removed on exit.
+# With one it goes into that existing directory and stays: check-coverage.sh reads it.
 set -u
 . "$(dirname "$0")/lib.sh"
 
@@ -31,8 +35,11 @@ need_tool test "$compiler" "install a C++ compiler, or name one in CXX"
 # Relative paths from the root: a failed CHECK names its file as the compiler got it.
 cd "$ROOT" || exit 2
 # Outside the repository: what a killed run leaves behind must not reach the other guards.
-build=$(mktemp -d "${TMPDIR:-/tmp}/unit-tests.XXXXXX") || exit 2
-trap 'rm -rf "$build"' EXIT
+build="${1-}"
+if [ -z "$build" ]; then
+  build=$(mktemp -d "${TMPDIR:-/tmp}/unit-tests.XXXXXX") || exit 2
+  trap 'rm -rf "$build"' EXIT
+fi
 
 files=0
 total=0
@@ -42,12 +49,25 @@ for test in $tests; do
   paired="$root/src/${test#"$root/test/"}"
   paired="${paired%_test.cpp}.cpp"
   [ -f "$paired" ] || paired=""
-  if ! "$compiler" "-std=$standard" -I "$root/src" -I "$root/test" \
-    -o "$build/$files" "$test" ${paired:+"$paired"}; then
+  # One object per file, in a directory per test: the compiler writes what it read
+  # (-MMD) and what ran (--coverage, from the coverage guard) beside each object.
+  mkdir "$build/$files"
+  built=yes
+  objects=() # in compile order, the test first: a glob's order follows the locale
+  for unit in "$test" ${paired:+"$paired"}; do
+    object="${unit##*/}"
+    object="$build/$files/${object%.cpp}.o"
+    objects+=("$object")
+    # shellcheck disable=SC2086 # CXXFLAGS is a list of flags
+    "$compiler" "-std=$standard" ${CXXFLAGS-} -MMD -I "$root/src" -I "$root/test" \
+      -c -o "$object" "$unit" || built=""
+  done
+  # shellcheck disable=SC2086
+  if [ -z "$built" ] || ! "$compiler" ${CXXFLAGS-} -o "$build/$files/test" "${objects[@]}"; then
     failures="$failures$test: did not compile"$'\n'
     continue
   fi
-  "$build/$files" 2>&1 | tee "$build/output"
+  "$build/$files/test" 2>&1 | tee "$build/output"
   status=${PIPESTATUS[0]}
   # LC_ALL=C: in a UTF-8 locale macOS sed stops at a byte that is not valid UTF-8.
   count=$(LC_ALL=C sed -n 's/^\([0-9][0-9]*\) tests, [0-9][0-9]* failed$/\1/p' "$build/output" | tail -1)
