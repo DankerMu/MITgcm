@@ -71,16 +71,27 @@ expect_accept "unit tests: U3 the total is the last line" \
 expect_accept "unit tests: U3 through make" make -s test
 git reset --quiet -- cxx/test/first_test.cpp cxx/test/gone_test.cpp
 
-# A paired source can own test_first(). The TEST(first) bodies are local to
-# their namespaces and executables. The counter observes order and evaluation.
+# Neither the test body nor its registration may hide a free function. The
+# counter observes order and evaluation across same-named tests in one file.
 unit_fresh
-echo 'int test_first() { return 7; }' > cxx/src/order.cpp
+cat > cxx/src/order.cpp << 'CPP'
+int test_first() { return 7; }
+int test_body_first() { return 8; }
+int registered_first() { return 9; }
+CPP
 unit_test order_test.cpp << 'CPP'
 int test_first();
+int test_body_first();
+int registered_first();
 static int step = 0;
-TEST(first) { CHECK(test_first() == 7); CHECK(++step == 1); }
+TEST(first) {
+  CHECK(test_first() == 7);
+  CHECK(test_body_first() == 8);
+  CHECK(registered_first() == 9);
+  CHECK(++step == 1);
+}
 namespace nested {
-TEST(first) { CHECK(++step == 2); }
+TEST(first) { CHECK(test_body_first() == 8); CHECK(++step == 2); }
 }
 TEST(last) { CHECK(++step == 3); }
 CPP
