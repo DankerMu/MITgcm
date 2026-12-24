@@ -67,8 +67,8 @@ Minimal mergeable slice: atomic - 内容比对的规则要靠固定版本的模�
 
 落地顺序：本组在第 9 组（MPI 运行方式）之后落地，见本文件开头的约定。本组落地之后，关包检查对 MPI 运行方式同样生效。
 
-- [ ] 6.1 `job.sh`：genmake2 的标准输出和标准错误改为重定向到构建目录的 `genmake.out`（不再用 `genmake.log`，那是 genmake2 自己先删后写的日志）；genmake2 之后检查 `genmake.out` 里的关包警告并取出包名，文件不存在同样算构建失败；参考侧结论 `ERROR`，候选侧结论 `FAIL`，哪一侧都不会是 `PASS`；`oracle-ref` 遇到关包以退出码 2 结束并指出包名。验证：夹具用例（桩 genmake2 像真的一样先删掉再重写当前目录的 `genmake.log`，把关包警告只打印到标准输出，然后以 0 退出）“参考侧得 `ERROR` 并指出包名”“候选侧得 `FAIL` 并指出包名”“`oracle-ref` 遇到关包得退出码 2 并指出包名，没有写下结论文件”“`RUNMODE=mpi` 的候选构建遇到关包同样得 `FAIL` 并指出包名”“没有警告时照常进行”通过；把重定向的文件名改回 `genmake.log` 之后，前四个用例失败
-- [ ] 6.2 集群证据：对一个开启 NetCDF 输出的主输入集运行 `make compare EXP=<实验>`，结论为 `ERROR` 并指出 `mnc`。这是第 7 组之前的预期结果
+- [x] 6.1 `job.sh`：genmake2 的标准输出和标准错误改为重定向到构建目录的 `genmake.out`（不再用 `genmake.log`，那是 genmake2 自己先删后写的日志）；genmake2 之后检查 `genmake.out` 里的关包警告并取出包名，文件不存在同样算构建失败；参考侧结论 `ERROR`，候选侧结论 `FAIL`，哪一侧都不会是 `PASS`；`oracle-ref` 遇到关包以退出码 2 结束并指出包名。验证：夹具用例（桩 genmake2 像真的一样先删掉再重写当前目录的 `genmake.log`，把关包警告只打印到标准输出，然后以 0 退出）“参考侧得 `ERROR` 并指出包名”“候选侧得 `FAIL` 并指出包名”“`oracle-ref` 遇到关包得退出码 2 并指出包名，没有写下结论文件”“`RUNMODE=mpi` 的候选构建遇到关包同样得 `FAIL` 并指出包名”“没有警告时照常进行”通过；把重定向的文件名改回 `genmake.log` 之后，前四个用例失败
+- [x] 6.2 集群证据：对一个开启 NetCDF 输出的主输入集运行 `make compare EXP=<实验>`，结论为 `ERROR` 并指出 `mnc`。这是第 7 组之前的预期结果
 
 Suggested fixture level: compact - 单独一条检查，不改变既有的成功路径
 Minimal mergeable slice: atomic - 只有一条检查和它的夹具用例

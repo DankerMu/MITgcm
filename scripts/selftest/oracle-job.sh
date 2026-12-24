@@ -34,7 +34,9 @@ case "${0##*/} ${1:-}" in
   "gfortran --version") printf 'GNU Fortran (fixture) %s\nsecond line\n' "$JOB_COMPILER" ;;
   "lscpu ") printf 'Architecture:   fixture\nModel name:     %s\n' "$JOB_CPU" ;;
   "sha1sum ") cksum ;;
-  "make depend") [ -f Makefile ] && touch .depend ;;
+  "make depend")
+    [ ! -f ../code/genmake-case ] || touch "$JOB_BUILDS.unchecked"
+    [ -f Makefile ] && touch .depend ;;
   "make -j"*)
     case "$PWD" in
       */src/job.*/ref/*) role=ref ;;
@@ -134,6 +136,10 @@ echo "FFLAGS=-O3" > "$job_source/tools/build_options/fixture_b"
 # also an empty one. It records the options it was called with.
 cat > "$job_source/tools/genmake2" <<'FAKE'
 #!/bin/sh
+# genmake2 unlinks its own log. Only the calling shell sees package warnings.
+rm -f genmake.log
+echo "generator's own log" > genmake.log
+echo "WARNING: optional compiler feature unavailable"
 [ -f "${2#-of=}" ] || exit 1
 options="$*"
 case " $options " in
@@ -163,6 +169,23 @@ for option in "$@"; do
   esac
 done
 echo "options: $options" | tee -a "$JOB_OPTIONS" > Makefile
+if [ -f ../code/genmake-case ]; then
+  case "$(cat ../code/genmake-case)" in
+    missing) rm -f genmake.out; exit 0 ;;
+    empty) : > genmake.out; exit 0 ;;
+    unreadable) chmod 000 genmake.out; exit 0 ;;
+    stderr) exec >&2; set -- profiles ;;
+    multi) set -- mnc profiles obsfit ;;
+    *) set -- mnc ;;
+  esac
+  for package in "$@"; do
+    echo "WARNING: the \"$package\" package was enabled but tests failed to compile"
+    echo "  Due to this failure, the \"$package\" package is now DISABLED."
+  done
+  # A diagnostic in the tail alone would not identify which package was lost.
+  for line in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do echo "checking $line"; done
+  if grep -qx failed ../code/genmake-case; then exit 1; fi
+fi
 FAKE
 chmod +x "$job_source/tools/genmake2"
 job_git init --quiet .
@@ -187,6 +210,8 @@ candidate_job() {
 }
 candidate_job same code/NOTES "no effect on the output"
 job_same=$job_sha
+candidate_job disabled code/genmake-case stdout
+job_disabled=$job_sha
 candidate_job different input/data "1.26"
 job_different=$job_sha
 candidate_job broken code/broken.F "      BROKEN"
@@ -340,6 +365,8 @@ job_ready="exp1/input/single/$job_pin"
 fresh_job cache
 expect_job "J1 reference built in an empty work directory" 0 ready "$job_ready" ref "$job_built" run_job ref "$job_pin"
 expect_accept "job: J1 fingerprint and entry recorded" kept_job 1 exp1/input/single
+expect_accept "job: references checked for disabled packages have a distinct fingerprint" \
+  grep -Fxq "genmake2: reject disabled packages" "$job_dir/cache/$job_pin"/*/fingerprint
 expect_job "J2 same fingerprint, reference reused" 0 ready "$job_ready" "" "$job_cached" run_job ref "$job_pin"
 # Each change stays in place for the next case, so every case differs from the
 # recorded fingerprint in one item only.
@@ -459,6 +486,31 @@ fresh_job broken-pin
 expect_job "J7 reference does not build" 2 unavailable "the reference build or run failed" ref "build failed in" \
   submit_job "$job_dir" exp1 "$job_broken" "$job_broken" fixture_a 2 ref ""
 expect_accept "job: J7 L8 nothing cached" test ! -e "$job_dir/cache"
+
+# ── genmake2 disabled an enabled package ───────────────────────
+fresh_job disabled
+job_reason="genmake2 disabled packages: mnc"
+expect_job "disabled package in reference" 2 ERROR "$job_reason" "" "$job_reason" \
+  submit_job "$job_dir" exp1 "$job_disabled" "$job_same" fixture_a 2 compare ""
+expect_job "disabled package during preparation" 2 unavailable "$job_reason" "" "" \
+  submit_job "$job_dir" exp1 "$job_disabled" "$job_disabled" fixture_a 2 ref ""
+expect_accept "job: disabled package left no reference" test ! -d "$job_dir/cache"
+expect_job "disabled package in candidate" 1 FAIL "$job_reason" ref "$job_reason" run_job compare "$job_disabled"
+expect_accept "job: disabled builds stopped before make depend" test ! -e "$JOB_BUILDS.unchecked"
+for job_case in multi stderr failed missing empty unreadable; do
+  candidate_job "genmake-$job_case" code/genmake-case "$job_case"
+  fresh_job "genmake-$job_case"
+  case "$job_case" in
+    multi) job_reason="genmake2 disabled packages: mnc, profiles, obsfit" ;;
+    stderr) job_reason="genmake2 disabled packages: profiles" ;;
+    failed) job_reason="genmake2 disabled packages: mnc" ;;
+    *) job_reason="cannot read genmake.out" ;;
+  esac
+  expect_job "genmake.out $job_case candidate" 1 FAIL "$job_reason" ref "$job_reason" run_job compare "$job_sha"
+  expect_job "genmake.out $job_case reference" 2 ERROR "$job_reason" "" "$job_reason" \
+    submit_job "$job_dir" exp1 "$job_sha" "$job_same" fixture_a 2 compare ""
+done
+expect_accept "job: invalid generator output stopped before make depend" test ! -e "$JOB_BUILDS.unchecked"
 
 # ── Cache entries ──────────────────────────────────────────────
 fresh_job unreadable

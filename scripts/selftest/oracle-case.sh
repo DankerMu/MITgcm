@@ -160,4 +160,10 @@ expect_item "broken reference" 2 "reference for exp1 input=input runmode=single 
   bash "$hpc" ref exp1
 expect_accept "oracle case: reference failure left no verdict" test ! -e "$item_jobs/input/single/$job_broken/verdict"
 compare_item "broken reference during comparison" 2 ERROR "$job_same" 0 "the reference build or run failed"
+item_reference=$job_disabled
+rewrite_constraint '^    pin: .*$' "    pin: \"$job_disabled\""
+expect_item "disabled package during preparation" 2 "genmake2 disabled packages: mnc" make -s oracle-ref
+expect_accept "oracle case: no verdict from disabled preparation" test ! -e "$item_jobs/input/single/$job_disabled/verdict"
+compare_item "disabled package during comparison" 2 ERROR "$job_same" 0 \
+  "the reference build or run failed: genmake2 disabled packages: mnc"
 cd "$fx" || exit 1
