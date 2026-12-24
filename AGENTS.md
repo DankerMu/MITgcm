@@ -242,10 +242,10 @@ Agents check this table before editing. Touching a listed path needs the owner's
 - **Incident ratchet**: a lesson costing more than 30 minutes becomes a dated note above; the third same-class incident becomes a guard, not more prose.
 
 ### Debugging CI failures (protocol)
-
-1. Classify failures by job (`guards` or `diff-size-guard`). In `guards`, trace the first actionable error to `Static guards`, `Unit tests`, `Coverage` or `Guard self-test`.
-2. Reproduce locally with the corresponding target (`make check`, `make test`, `make coverage` or `make test-guardrails`). Fix the root cause and rerun that target.
-3. An environment mismatch (tool version, OS) becomes a dated entry in `## Important Development Notes`.
+1. Find the first actionable error in the failed job. For `All checks passed`, follow the failed, cancelled or skipped dependency (`guards` or `codeql`). For `diff-size-guard`, check the PR line count and limit in its log.
+2. Reproduce the failing `guards` step locally. Use `Static guards` → `make check`, `clang-tidy` → `make tidy`, `Unit tests` → `make test`, `Coverage` → `make coverage`, `Guard self-test` → `make test-guardrails`. CI sets `CXXFLAGS=-fopenmp` for tests and coverage.
+3. For `CodeQL`, reproduce build failures with `make test` using the same OpenMP flags. Check the failed CI step for analysis errors and `Require zero CodeQL results` for findings or report errors.
+4. Fix the root cause and rerun the same target or CI job. Record any environment mismatch (tool version, OS) as a dated entry in `## Important Development Notes`.
 
 ### Evidence requirements
 
