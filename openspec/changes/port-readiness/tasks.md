@@ -156,7 +156,7 @@ Minimal mergeable slice: atomic - 一次全量运行、它的重跑和由此得�
 
 ## 14. C++ 质量门槛：单元测试入口与测试配对
 
-- [ ] 14.1 `cxx/test/check.hpp`（断言、用例注册、失败计数，只用标准库）与 `make test`：用所在机器的 C++17 编译器构建并运行 `cxx/test` 下的测试；`cxx/src` 没有源文件时报告 0 个文件。验证：夹具用例“一个断言失败得非零并指出测试名与位置”“有源文件但没有测试运行得非零”“全部通过得 0”通过
+- [x] 14.1 `cxx/test/check.hpp`（断言、用例注册、失败计数，只用标准库）与 `make test`：用所在机器的 C++17 编译器构建并运行 `cxx/test` 下的测试；`cxx/src` 没有源文件、`cxx/test` 也没有测试时报告 0 个文件。验证：夹具用例“一个断言失败得非零并指出测试名与位置”“有源文件但没有测试运行得非零”“全部通过得 0”通过
 - [ ] 14.2 新守卫 `scripts/guards/check-test-pairing.sh`，接入提交钩子和 `make check`。验证：夹具用例“源文件没有测试被拒”“测试没有源文件被拒”“成对时通过”通过
 - [ ] 14.3 `.github/workflows/ci.yml` 运行 `make test` 并接入 `All checks passed`；`constraints.yaml` 删除 `tdd_enforcement` 延期项；`AGENTS.md` 的 Stack 表、Daily commands 与 Enforcement Index 同步，并注明单元测试不算构建模型。验证：`make check` 通过，该 PR 的 CI 全绿，`wc -l AGENTS.md` 不超过 320
 
@@ -165,8 +165,8 @@ Minimal mergeable slice: 任务 14.1 的测试入口先合并。它不依赖守�
 
 ## 15. C++ 质量门槛：覆盖率
 
-- [ ] 15.1 `constraints.yaml` 的 `stack.tools.gcovr` 固定 gcovr 的版本，并记录 80% 的门槛；`make coverage` 带覆盖率编译单元测试，用 gcovr 按 `cxx/src` 的每个文件判定；没有被编译到的源文件按 0% 计；`cxx/src` 没有 C++ 源文件时报告 0 个文件并以成功结束。验证：夹具用例“某文件 79% 被拒并指出文件和数值”“全部达标通过”“没被任何测试编译的源文件被拒”“没有 C++ 源文件时报告 0 个文件并通过”通过
-- [ ] 15.2 CI 运行 `make coverage`（Linux、开启 OpenMP）并接入 `All checks passed`；`constraints.yaml` 删除 `coverage_gate` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件（这时 `cxx/src` 里还没有源文件）
+- [x] 15.1 `constraints.yaml` 的 `stack.tools.gcovr` 固定 gcovr 的版本，并记录 80% 的门槛；`make coverage` 带覆盖率编译单元测试，用 gcovr 按 `cxx/src` 的每个文件判定；没有被编译到的源文件按 0% 计；`cxx/src` 没有 C++ 源文件时报告 0 个文件并以成功结束。验证：夹具用例“某文件 79% 被拒并指出文件和数值”“全部达标通过”“没被任何测试编译的源文件被拒”“没有 C++ 源文件时报告 0 个文件并通过”通过
+- [x] 15.2 CI 运行 `make coverage`（Linux、开启 OpenMP）并接入 `All checks passed`；`constraints.yaml` 删除 `coverage_gate` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件（这时 `cxx/src` 里还没有源文件）
 
 Suggested fixture level: compact - 新增独立的检查，不改变既有命令的行为
 Minimal mergeable slice: atomic - 检查脚本、夹具用例和 CI 接入合起来是一个小 PR；分开合并会留下一个不阻塞的门槛

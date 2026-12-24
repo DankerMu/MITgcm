@@ -19,10 +19,11 @@ constraint() {
 }
 
 # cxx_files — every tracked or untracked-unignored file under the C++ root that
-# exists on disk, one repo-relative path per line.
+# exists on disk, one repo-relative path per line; read with -z, because git
+# quotes a non-ASCII name otherwise and the quoted name is not on disk.
 cxx_files() {
-  ( cd "$ROOT" && git ls-files -co --exclude-standard -- "$1" ) | while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
+  ( cd "$ROOT" && git ls-files -z -co --exclude-standard -- "$1" ) | while IFS= read -r -d '' f; do
+    [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
   done
 }
 

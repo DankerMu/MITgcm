@@ -17,11 +17,6 @@ strictness_profile:
   chosen_by_user: true
   scope: "fork-owned files (C++ root, scripts, hooks, control plane); upstream-owned trees are exempt, see exemptions"
   downgrades:
-    - control: coverage_gate
-      profile_default: "80% per-file line coverage, block"
-      chosen: deferred
-      trigger: "the first C++ build target lands in the repository"
-      reason: "no C++ code or test target exists yet, so there is nothing to measure"
     - control: tdd_enforcement
       profile_default: "required, changed production files need a paired test"
       chosen: deferred
@@ -68,6 +63,7 @@ stack:
     # Pinned so a guard verdict does not change when a tool releases.
     lizard: "1.26.2"
     clang_format: "23.1.8"
+    gcovr: "8.9"
 
 # ── Generated Section Registry ─────────────────────────────────
 # Repair mode updates only the sections eng-init owns and preserves the rest.
@@ -170,7 +166,7 @@ testing:
   min_line_coverage:
     value: 80
     scope: "per-file"
-    severity: "deferred, see strictness_profile.downgrades coverage_gate"
+    severity: "block"
   tdd_mode:
     value: "required"
     severity: "deferred, see strictness_profile.downgrades tdd_enforcement"
