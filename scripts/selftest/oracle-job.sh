@@ -137,6 +137,9 @@ echo "FFLAGS=-O3" > "$job_source/tools/build_options/fixture_b"
 cat > "$job_source/tools/genmake2" <<'FAKE'
 #!/bin/sh
 # genmake2 unlinks its own log. Only the calling shell sees package warnings.
+[ "$(cat "$NETCDF_ROOT/include/netcdf.inc")" = include ] &&
+  [ "$(cat "$NETCDF_ROOT/lib/libnetcdff.a")" = static ] &&
+  [ "$(ls "$NETCDF_ROOT/lib")" = libnetcdff.a ] || exit 1
 rm -f genmake.log
 echo "generator's own log" > genmake.log
 echo "WARNING: optional compiler feature unavailable"
@@ -232,12 +235,13 @@ commit_job no-input
 job_no_input=$job_sha
 
 # ── Helpers ────────────────────────────────────────────────────
-# fresh_job NAME — an empty work directory, $job_dir, holding only repo.git.
+# fresh_job NAME — only the repository and the packages staged in section 16.
 # $job_meet is the meeting place of its concurrent jobs. $job_foreign lists what
 # others left in src/ and as temporary cache entries, which a job must not touch.
 fresh_job() {
   job_dir="$job_root/$1" job_meet="$job_root/$1.meet" job_foreign=""
   mkdir "$job_dir" "$job_meet"
+  cp -R "$tmp/scratch/zoltan/oracle/netcdf-fortran" "$job_dir/" || exit 1
   git clone --quiet --bare "$job_source" "$job_dir/repo.git" || exit 1
 }
 
@@ -252,6 +256,8 @@ prepare_job() {
     job_record=preparation
   fi
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
+  cp "$fx/scripts/oracle/netcdf-fortran.py" "$job_out/" || return 125
+  echo "4.6+fixture $nc_dev $nc_lib" > "$job_out/netcdf-fortran.pin"
   if [ "$job_runmode" = mpi ]; then
     mkdir -p "$1/openmpi"
     cp "$fx/scripts/oracle/openmpi.py" "$job_out/"
@@ -357,6 +363,20 @@ expect_job() {
     fail=$((fail + 1))
   fi
 }
+
+# Compare and preparation can both reach an empty package directory at once.
+netcdf_job() (
+  local dir="$tmp/netcdf-race"
+  set -- "$dir" exp1 "$job_pin" "$job_same" fixture_a 2 "$1" "" input single
+  prepare_job "$@" && cd "$dir" &&
+    on_stub USER=zoltan /bin/bash "$fx/scripts/oracle/job.sh" "$@" prepare-netcdf
+)
+netcdf_job compare > "$tmp/netcdf-compare.log" 2>&1 &
+nc_pid=$!
+expect_accept "NetCDF concurrent reference" netcdf_job ref
+wait "$nc_pid"
+expect_accept "NetCDF concurrent comparison" test "$?" -eq 0
+expect_accept "NetCDF concurrent install once" test "$(cat "$tmp/netcdf-race/extractions")" = $'unpack\nunpack'
 
 # ── Reference and its cache ────────────────────────────────────
 job_built="reference for exp1 at $job_pin built and run"

@@ -273,11 +273,17 @@ ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
 nc_version=$(constraint refactor_contract.oracle.netcdf_fortran.version) || exit 2
 nc_dev=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha256) || exit 2
 nc_lib=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256) || exit 2
-[[ $nc_version =~ ^[0-9][0-9a-z.+~-]*$ && $nc_dev =~ ^[0-9a-f]{64}$ && $nc_lib =~ ^[0-9a-f]{64}$ ]] ||
-  die "invalid NetCDF Fortran pin"
-ssh_do "cd '$remote_dir' && python3 - '$jobdir' '$nc_version' '$nc_dev' '$nc_lib'" \
-  < "$ROOT/scripts/oracle/netcdf-fortran.py" > /dev/null ||
-  die "cannot prepare NetCDF Fortran on the login node (exit status $?)"
+ssh_do "cat > '$jobdir/netcdf-fortran.py'" < "$ROOT/scripts/oracle/netcdf-fortran.py" > /dev/null ||
+  die "cannot upload the NetCDF Fortran installer"
+job="'$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'"
+# Pins are data, never shell syntax. Use the job's record writer on both nodes.
+printf '%s %s %s\n' "$nc_version" "$nc_dev" "$nc_lib" |
+  ssh_do "cd '$remote_dir' && cat > '$jobdir/netcdf-fortran.pin' && bash $job prepare-netcdf" > /dev/null
+case $? in
+  0) ;;
+  2) finish 2 ;;
+  *) die "cannot prepare NetCDF Fortran on the login node" ;;
+esac
 if [ "$runmode" = mpi ]; then
   version=$(constraint refactor_contract.oracle.openmpi_version) || exit 2
   digest=$(constraint refactor_contract.oracle.openmpi_sha256) || exit 2
@@ -304,7 +310,7 @@ echo "oracle: submitting $mode for $display at ${sha:0:9} (pin ${pin:0:9}) and w
 # so only a missing job-number line means the submission itself was rejected.
 # That line is streamed: it must reach the user even if the connection drops.
 # -a: a banner that is not UTF-8 must not make grep treat the output as binary.
-ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'" |
+ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' $job" |
   LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
 statuses=("${PIPESTATUS[@]}")
 if [ "${statuses[0]}" -eq 255 ]; then

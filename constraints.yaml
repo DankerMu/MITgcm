@@ -173,6 +173,12 @@ testing:
 # ── Dependency Rules ───────────────────────────────────────────
 
 dependencies:
+  netcdf_fortran:
+    approved_on: "2026-12-22"
+    packages: [libnetcdff-dev, libnetcdff7]
+    source: "Ubuntu noble amd64"
+    version_source: "refactor_contract.oracle.netcdf_fortran"
+    purpose: "Build mnc against the static Fortran archive and the system NetCDF C library."
   new_dependency_requires_owner_approval:
     value: true
     severity: "review-only"

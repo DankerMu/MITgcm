@@ -1,8 +1,8 @@
 #!/bin/bash
-# scripts/oracle/job.sh — runs inside a Slurm job on a compute node of the
-# verification cluster. Submitted by scripts/oracle/hpc.sh; not run by hand.
+# scripts/oracle/job.sh — hpc.sh calls prepare-netcdf on the login node,
+# then submits the build and run to a compute node via Slurm.
 #
-# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE
+# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE [prepare-netcdf]
 #   DIR      oracle work directory on the cluster (layout below)
 #   EXP      experiment name under verification/
 #   PIN      oracle pin: the commit whose pure-Fortran build is the reference
@@ -31,7 +31,10 @@
 #   references/EXP/INPUT/RUNMODE/PIN/ harness, slurm.log and preparation
 set -u
 
-if [ "$#" -ne 10 ]; then
+nc_action=check
+if [ "$#" -eq 11 ] && [ "${11}" = prepare-netcdf ]; then
+  nc_action=prepare
+elif [ "$#" -ne 10 ]; then
   echo "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE" >&2
   exit 2
 fi
@@ -44,8 +47,7 @@ case "$MODE" in
   compare) JOBDIR="$DIR/jobs/$ITEM/$CAND" record=verdict; identity="$identity candidate=$CAND" ;;
   *) echo "oracle: unknown mode \"$MODE\"" >&2; exit 2 ;;
 esac
-mkdir -p "$DIR/src"
-rm -f "$JOBDIR/$record" || exit 2
+[ "$nc_action" = prepare ] || rm -f "$JOBDIR/$record" || exit 2
 
 # Publish the two lines together so a concurrent reader cannot see half a record.
 publish() {
@@ -60,6 +62,10 @@ verdict() {
 
 # give_up DETAIL — end without a judgment of the candidate.
 give_up() {
+  # A successful preflight leaves prior results intact until submission.
+  if [ "$nc_action" = prepare ]; then
+    rm -f "$JOBDIR/$record" "$JOBDIR/slurm.log" || exit 1
+  fi
   if [ "$MODE" = ref ]; then
     publish unavailable "$1"
   else
@@ -67,6 +73,14 @@ give_up() {
   fi
   exit 2
 }
+
+nc_install=$(python3 "$JOBDIR/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null) ||
+  give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
+read -r nc_version nc_key <<< "$nc_install"
+[[ $nc_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid NetCDF Fortran installation"
+[ "$nc_action" = check ] || exit 0
+export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_key/prefix"
+mkdir -p "$DIR/src"
 
 # cleanup — remove what this job made with mktemp, and nothing else. A failure is
 # only reported: the verdict stands.
@@ -100,6 +114,7 @@ fingerprint() {
   [ "${statuses[0]}" -eq 0 ] || return 1
   echo "genmake2 flags: $GENMAKE_FLAGS"
   echo "genmake2: reject disabled packages" # cached outputs from unchecked builds are not evidence
+  echo "NetCDF Fortran: $nc_version $nc_key"
   echo "run mode: $RUNMODE"
   if [ "$RUNMODE" = mpi ]; then
     echo "project Open MPI: $mpi_key"
@@ -319,8 +334,6 @@ case "$RUNMODE" in
   *) give_up "unsupported input or run mode" ;;
 esac
 
-read -r nc_version < "$JOBDIR/netcdf-fortran.pin" || give_up "missing NetCDF Fortran pin"
-export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_version/prefix"
 work=$(mktemp -d "$DIR/src/job.XXXXXX") || give_up "could not create a directory for the checkouts"
 
 # ── Reference ──────────────────────────────────────────────────

@@ -33,14 +33,14 @@ case "$1" in
   *) exit 1 ;;
 esac
 STUB
-cat > "$stub/curl" <<'STUB'
+cat > "$stub/mpi-curl" <<'STUB'
 #!/bin/sh
 echo fetch >> "$MPI_FIXTURE/fetches"
 case "$*" in *https://download.open-mpi.org/release/open-mpi/v4.1/openmpi-4.1.0.tar.bz2*) ;; *) exit 1 ;; esac
 if [ -n "${MPI_BAD_PAYLOAD:-}" ]; then echo damaged; else cat "$MPI_FIXTURE/source.tar.bz2"; fi
 STUB
 printf '#!/bin/sh\nexit 99\n' > "$job_tools/mpirun"
-chmod +x "$mpi_pkg/configure" "$mpi_pkg/mpi-fixture" "$stub/curl" "$job_tools/mpirun"
+chmod +x "$mpi_pkg/configure" "$mpi_pkg/mpi-fixture" "$stub/mpi-curl" "$job_tools/mpirun"
 
 mpi_tar="$job_root/source.tar.bz2"
 mpi_pack() {

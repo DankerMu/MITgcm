@@ -478,6 +478,7 @@ case "${0##*/}" in
       echo submitted >> "$STUB_TOOLS/submissions"
       [ "$selection" = "${STUB_NODE:+--nodelist=$STUB_NODE}" ] || exit 2
       case "${STUB_ACTION:-}" in
+        lost-module) rm "$2"/netcdf-fortran/*/prefix/include/netcdf.mod || exit 2 ;;
         skip) exit 0 ;;
         malformed) echo nonsense > "${log%/*}/preparation"; exit 0 ;;
         mismatch) printf 'ready\nwrong/item\n' > "${log%/*}/preparation"; exit 0 ;;
@@ -500,6 +501,7 @@ esac
 STUB
 chmod +x "$stub/ssh"
 for tool in hostname id sinfo sbatch; do ln -s ssh "$stub/$tool"; done
+. "$repo_root/scripts/selftest/netcdf-fortran.sh" || exit 1
 cat > .hpc.env <<ENV
 MITGCM_HPC_HOST=hidden-alias
 MITGCM_HPC_DIR='$tmp/scratch/\$USER/oracle/'
@@ -611,6 +613,7 @@ printf '%s\n' "MITGCM_HPC_PARTITION=batch zoltan" "MITGCM_HPC_TIME=60" >> .hpc.e
 expect_oracle "oracle output: broken line inside .hpc.env, not quoted" 2 \
   "oracle: .hpc.env does not load cleanly" bash $hpc result exp1
 rm -f .hpc.env .hpc.names
+cp "$tmp/constraints" constraints.yaml
 
 # ── 17. Private cluster names ──────────────────────────────────
 # Section 16's invented names and its leak check. Cases that assert the guard's

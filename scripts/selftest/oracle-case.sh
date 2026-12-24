@@ -7,6 +7,7 @@ rewrite_constraint '^    pin: .*$' "    pin: \"$job_pin\""
 rewrite_constraint '^    smoke_experiment: .*$' '    smoke_experiment: "exp1"'
 rewrite_constraint '^    openmpi_version: .*$' "    openmpi_version: \"$mpi_version\""
 rewrite_constraint '^    openmpi_sha256: .*$' "    openmpi_sha256: \"$mpi_digest\""
+netcdf_pins 4.6+fixture
 item_dir="$tmp/scratch/zoltan/cases"
 item_jobs="$item_dir/jobs/exp1"
 item_pin="$item_jobs/input/single/$job_pin"
@@ -84,6 +85,69 @@ item_pass=$(expected_pass exp1 single 4)
 item_mpi=$(expected_pass exp1 mpi 28)
 expect_item "defaults" 0 "$item_pass" make -s compare
 expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
+expect_accept "NetCDF fetched each package once" test "$(cat "$item_dir/fetches")" = \
+  $'libnetcdff-dev_4.6+fixture_amd64.deb\nlibnetcdff7_4.6+fixture_amd64.deb'
+expect_accept "NetCDF unpacked each package once" test "$(cat "$item_dir/extractions")" = $'unpack\nunpack'
+for package in libnetcdff-dev libnetcdff7; do
+  for archive in "$item_dir"/netcdf-fortran/*/"${package}_"*.deb; do
+    mv "$archive" "$tmp/saved.deb" && echo bad > "$archive"
+    : > "$JOB_BUILDS"
+    expect_item "$package reference rejected" 2 "$package checksum" make -s oracle-ref
+    expect_accept "$package reference never submitted" test ! -s "$item_calls"
+    expect_item "$package kept comparison" 0 "$item_pass" make -s compare-result
+    expect_item "$package comparison rejected" 2 "oracle: ERROR
+files=0 — NetCDF Fortran: $package checksum" make -s compare
+    expect_accept "$package comparison never submitted" test ! -s "$item_calls"
+    expect_accept "$package never built" test ! -s "$JOB_BUILDS"
+    expect_item "$package current error" 2 "oracle: ERROR
+$package checksum" make -s compare-result
+    expect_accept "$package no stale log" test "${out#*PASS}" = "$out"
+    mv "$tmp/saved.deb" "$archive"
+    expect_item "$package recovered" 0 "$item_pass" make -s compare
+  done
+done
+for nc_prefix in "$item_dir"/netcdf-fortran/*/prefix; do
+  cp "$nc_prefix/include/netcdf.mod" "$tmp/module"
+  : > "$JOB_BUILDS"
+  expect_item "NetCDF changed while queued" 2 "NetCDF Fortran: invalid prefix" STUB_ACTION=lost-module make -s compare
+  expect_accept "queued job refused damaged prefix before any build" test ! -s "$JOB_BUILDS"
+  expect_item "incomplete NetCDF" 2 "NetCDF Fortran: invalid prefix" make -s oracle-ref
+  mv "$tmp/module" "$nc_prefix/include/netcdf.mod"
+  echo forged > "$nc_prefix/lib/libnetcdff.a"
+  expect_item "modified NetCDF" 2 "NetCDF Fortran: invalid prefix" make -s compare
+  echo static > "$nc_prefix/lib/libnetcdff.a"
+  ln -s libnetcdff.a "$nc_prefix/lib/libnetcdff.so"
+  expect_item "shared NetCDF" 2 "NetCDF Fortran: invalid prefix" make -s compare
+  rm "$nc_prefix/lib/libnetcdff.so"
+done
+netcdf_pins 4.7
+for package in libnetcdff-dev libnetcdff7; do
+  expect_item "$package bad download" 2 "NetCDF Fortran: $package checksum" NC_FAIL="$package" make -s compare
+  expect_accept "$package bad download never submitted" test ! -s "$item_calls"
+  expect_accept "$package verified both before extracting" test "$(cat "$item_dir/extractions")" = $'unpack\nunpack'
+done
+cp "$item_dir/fetches" "$tmp/fetches"
+expect_item "readback without installed dependency" 2 "libnetcdff7 checksum" make -s compare-result
+expect_accept "NetCDF readback never downloads" cmp "$item_dir/fetches" "$tmp/fetches"
+for reason in download extraction; do
+  expect_item "NetCDF $reason failure" 2 "NetCDF Fortran: $reason" NC_FAIL="$reason" make -s compare
+  expect_accept "NetCDF $reason failed before submission" test ! -s "$item_calls"
+done
+expect_item "NetCDF version rebuild" 0 "$item_pass
+$job_built" make -s compare
+expect_item "NetCDF version hit" 0 "$item_pass
+$job_cached" make -s compare
+NC_RUNTIME=runtime2 netcdf_pins 4.7
+expect_item "NetCDF runtime digest rebuild" 0 "$item_pass
+$job_built" NC_RUNTIME=runtime2 make -s compare
+netcdf_pins 4.6+fixture
+expect_item "NetCDF original version hit" 0 "$item_pass
+$job_cached" make -s compare
+netcdf_pins ../4.7
+expect_item "NetCDF unsafe version" 2 "NetCDF Fortran: invalid pin" make -s compare
+expect_item "NetCDF invalid pin readback" 2 "NetCDF Fortran: invalid pin" make -s compare-result
+netcdf_pins 4.6+fixture
+expect_item "NetCDF restored pin" 0 "$item_pass" make -s compare
 expect_item "MPI bad download" 2 "stage Open MPI" MPI_BAD_PAYLOAD=1 make -s compare RUNMODE=mpi
 expect_accept "MPI bad archive not submitted" test ! -s "$item_calls"
 expect_item "MPI comparison" 0 "$item_mpi
