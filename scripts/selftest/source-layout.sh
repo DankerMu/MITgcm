@@ -10,6 +10,13 @@ expect_exact "layout: C++ sources and headers, nested tests, unrelated files" 0 
 expect_exact "layout: Fortran names follow their routines, upstream keeps its names" 0 "4 paths checked" \
   bash "$layout_hook" cxx/fortran/foo.F cxx/fortran/foo.h cxx/fortran/CallEE.F90 cxx/fortran/SIZE.h \
   pkg/demo/demo.F tools/Example.cc pkg/cost/cost_final.F
+expect_exact "layout: relative paths and embedded dots" 0 "3 paths checked" \
+  bash "$layout_hook" ./cxx/src/print.cpp ./cxx/fortran/foo.F ./pkg/demo/demo.F notes/a..b.md
+for layout_file in pkg/../scripts/helper.cpp cxx/src/../../scripts/helper.cpp \
+    cxx/fortran/../../scripts/helper.F ../outside.md pkg/..; do
+  expect_exact "layout: reject parent component in $layout_file" 1 \
+    "$layout_file  parent directory component (..)" bash "$layout_hook" "$layout_file"
+done
 
 # Two C++ files stay present to exercise the real tools, including the writer.
 mkdir -p cxx/fortran
@@ -40,6 +47,7 @@ expect_exact "layout: rename committed since pin" 1 "scripts/Renamed.cpp" bash "
 # Require a diagnostic for every path, even with the passing glob match
 # ab_test.cpp next to a[b]_test.cpp. Git quotes several of these without -z.
 layout_cxx=(cxx/src/PrintMessage.cpp cxx/src/print.cc scripts/helper.cpp
+  cxx/src/Upper.cpp cxx/src/readData.cpp cxx/src/print_Message.hpp
   cxx/src_gen/gen.cpp cxx/test_support/help.hpp cxx/fortran/x.cpp
   cxx/src/print.cxx cxx/src/grid.hh cxx/src/grid.ipp cxx/src/grid.inl
   cxx/src/grid.CpP cxx/test/grid.HPP scripts/helper.CC

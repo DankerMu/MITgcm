@@ -5,7 +5,7 @@
 #   check-naming.sh              staged added or renamed paths (pre-commit)
 #   check-naming.sh --since-pin  every path added since the oracle pin, plus
 #                                untracked files (make naming, CI)
-#   check-naming.sh PATH...      the given paths
+#   check-naming.sh PATH...      repo-relative paths without .. components
 #
 # Rules come from constraints.yaml stack and code_canonicality. Paths under
 # code_canonicality.upstream_owned_roots keep upstream names and are skipped.
@@ -131,13 +131,19 @@ esac
 count=0
 violations=""
 while IFS= read -r -d '' f; do
+  # Git supplies canonical paths. Reject a parent component in a direct
+  # argument before trusting its upstream or source directory prefix.
+  shown="${f//$'\n'/\\n}"
+  if [[ "/$f/" == */../* ]]; then
+    violations+="  $shown  parent directory component (..) in repository-relative path"$'\n'
+    continue
+  fi
   while [[ "$f" == ./* ]]; do f="${f#./}"; done
   [ -n "$f" ] || continue
   if [[ "$f" =~ $UPSTREAM_RE ]]; then
     continue
   fi
   count=$((count + 1))
-  shown="${f//$'\n'/\\n}"
   if [[ "$f" =~ $SUFFIX_RE ]]; then
     violations="${violations}  $shown  forbidden naming suffix
 "
