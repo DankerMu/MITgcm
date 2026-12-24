@@ -26,16 +26,16 @@ fi
 
 # Check the producer's status before accepting an empty list. A pipeline or
 # process substitution feeding the loop could otherwise hide a Git error.
-paths=$(mktemp "${TMPDIR:-/tmp}/tidy.XXXXXX") || exit 2
-trap 'rm -f "$paths"' EXIT
-cxx_files "$root" -z > "$paths" || exit 2
+scratch=$(mktemp "${TMPDIR:-/tmp}/tidy.XXXXXX") || exit 2
+trap 'rm -f "$scratch"' EXIT
+cxx_files "$root" -z > "$scratch" || exit 2
 files=()
 units=0
 while IFS= read -r -d '' file; do
   [[ "$file" =~ $pattern ]] || continue
   files+=("$file")
   if [[ "$file" == *.cpp ]]; then units=$((units + 1)); fi
-done < "$paths"
+done < "$scratch"
 
 need_tool tidy uvx "install uv (https://docs.astral.sh/uv/), then re-run"
 tool=(uvx --quiet "clang-tidy==$version" --quiet --config-file=.clang-tidy)
@@ -56,14 +56,27 @@ if [ "$units" -eq 0 ]; then
 fi
 
 # Analyze headers even when no translation unit currently includes them.
-# Restrict diagnostics from includes to the project's C++ tree.
 flags=(-x c++ "-std=$standard" -I "$root/$src" -I "$root/$tests")
 if [ "$(uname -s)" = Darwin ]; then
   # The standalone wheel cannot locate the macOS C++ standard library.
   sdk=$(xcrun --sdk macosx --show-sdk-path) || exit 2
   flags+=(-isysroot "$sdk")
 fi
-out=$("${tool[@]}" "--header-filter=(^|/)$root/.*$pattern" "${files[@]}" -- "${flags[@]}" 2>&1)
+# Clang otherwise filters the spelling of an include (cxx/src/../../pkg/...).
+# Map the checkout to itself so LLVM removes dot components and supplies
+# repo-relative names. A nested upstream cxx/ is not the root. The file list
+# has been consumed, so reuse its storage for the virtual filesystem overlay.
+cat > "$scratch" <<'YAML' || exit 2
+version: 0
+root-relative: cwd
+roots:
+  - type: directory-remap
+    name: '.'
+    external-contents: '.'
+YAML
+root_re=$(printf '%s\n' "$root" | sed 's/[][\\.^$*+?(){}|]/\\&/g') || exit 2
+out=$("${tool[@]}" --vfsoverlay="$scratch" "--header-filter=^$root_re/.*$pattern" \
+  "${files[@]}" -- "${flags[@]}" 2>&1)
 rc=$?
 if [ "$rc" -ne 0 ]; then
   {

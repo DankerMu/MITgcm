@@ -104,6 +104,30 @@ int IncludedHeader;
 echo '#define GRID_TEST
 #include "standalone.hpp"' > "$tidy_source"
 expect_exact "tidy: diagnostic only visible through an include" 1 "'IncludedHeader'" bash "$tidy_guard"
+rm cxx/src/standalone.hpp
+
+# All three names end in header.hpp. Only one resolves inside the C++ tree,
+# even though an upstream subtree has exactly the same cxx/src suffix.
+mkdir -p cxx/src/parts pkg/demo/cxx/src/parts
+echo 'int BadUpstream;' > pkg/demo/header.hpp
+echo 'int BadNestedUpstream;' > pkg/demo/cxx/src/parts/header.hpp
+echo '#ifdef GRID_TEST
+int HiddenProject;
+#endif' > cxx/src/parts/header.hpp
+cat > "$tidy_source" <<'CPP'
+#include "../../../pkg/demo/header.hpp"
+#include "../../../pkg/demo/cxx/src/parts/header.hpp"
+#include "../parts/header.hpp"
+CPP
+expect_exact "tidy: relative includes outside the C++ root" 0 "2 files checked" make -s tidy
+echo '#define GRID_TEST
+#include "../parts/header.hpp"' > "$tidy_source"
+expect_exact "tidy: relative include inside the C++ root" 1 "cxx/src/parts/header.hpp:
+'HiddenProject'" bash "$tidy_guard"
+echo '#error broken_upstream' > pkg/demo/header.hpp
+echo '#include "../../../pkg/demo/header.hpp"' > "$tidy_source"
+expect_exact "tidy: compiler errors in excluded headers still fail" 1 "broken_upstream
+clang-diagnostic-error" bash "$tidy_guard"
 echo 'int value;' > "$tidy_source"
 
 # A missing pin must not select the latest version, nor may a tool failure
