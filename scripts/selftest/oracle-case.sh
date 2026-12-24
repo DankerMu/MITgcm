@@ -84,6 +84,26 @@ expect_item "MPI comparison" 0 "$item_mpi" make -s compare RUNMODE=mpi
 expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready" make -s oracle-ref RUNMODE=mpi
 expect_item "MPI readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
 expect_item "single readback after MPI" 0 "$item_pass" make -s compare-result
+
+# Only this checkout's current MPI node can constrain a new submission.
+git config --file "$tmp/global" mitgcm.mpiNode qn070 || exit 1
+expect_item "MPI ignores global node" 0 "$item_mpi" GIT_CONFIG_GLOBAL="$tmp/global" make -s compare RUNMODE=mpi
+job_git config --local mitgcm.mpiNode qn07
+expect_item "MPI selects one node" 0 "$item_mpi" STUB_NODE=qn07 bash -x "$hpc" compare exp1 HEAD input mpi
+expect_item "MPI preparation selects node" 0 "=oracle: ${item_ref/single/mpi} is ready" STUB_NODE=qn07 make -s oracle-ref RUNMODE=mpi
+expect_item "single ignores MPI node" 0 "$item_pass" make -s compare
+expect_item "previous node no longer listed" 2 "mitgcm.mpiNode" STUB_NODES=qn070 make -s compare RUNMODE=mpi
+expect_accept "oracle case: no submission for a stale node" test ! -s "$item_calls"
+job_git config --local --add mitgcm.mpiNode ""
+expect_item "multiple MPI nodes" 2 "mitgcm.mpiNode" make -s oracle-ref RUNMODE=mpi
+expect_accept "oracle case: no submission for multiple nodes" test ! -s "$item_calls"
+for item_node in "" "qn07,qn070" $'qn07\n' "qn07.quartz.example" "qn07;exit"; do
+  job_git config --local --replace-all mitgcm.mpiNode "$item_node"
+  expect_item "invalid MPI node" 2 "mitgcm.mpiNode" make -s compare RUNMODE=mpi
+  expect_accept "oracle case: no submission for invalid node" test ! -s "$item_calls"
+done
+expect_item "MPI readback ignores bad node" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
+job_git config --local --unset-all mitgcm.mpiNode
 expect_item "select another experiment" 0 "${item_pass//exp1/exp2}" make -s compare EXP=exp2
 expect_item "read another experiment" 0 "${item_pass//exp1/exp2}" make -s compare-result EXP=exp2
 expect_item "prepare another experiment" 0 "=oracle: ${item_ref/exp1/exp2} is ready" make -s oracle-ref EXP=exp2

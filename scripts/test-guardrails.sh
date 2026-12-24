@@ -463,7 +463,9 @@ case "${0##*/}" in
         sleep 0.2
       done
     fi
+    selection=""
     while [[ $1 = --* ]]; do
+      case "$1" in --nodelist=*) selection="$selection$1" ;; esac
       case "$1" in --output=*) log="${1#--output=}" ;; esac
       shift
     done
@@ -475,6 +477,7 @@ case "${0##*/}" in
     fi
     if [ -n "${STUB_TOOLS:-}" ]; then
       echo submitted >> "$STUB_TOOLS/submissions"
+      [ "$selection" = "${STUB_NODE:+--nodelist=$STUB_NODE}" ] || exit 2
       case "${STUB_ACTION:-}" in
         skip) exit 0 ;;
         malformed) echo nonsense > "${log%/*}/preparation"; exit 0 ;;

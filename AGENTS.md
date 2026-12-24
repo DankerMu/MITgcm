@@ -90,7 +90,7 @@ All commands route through the root `Makefile`. Add new tools there as targets. 
 ### Environment
 
 - `CXX` selects the test compiler (default `c++`). `CXXFLAGS` applies to every test compile and link. Linux CI sets `-fopenmp` for both tests and coverage. Use `GCOV` to select a matching coverage reader for gcovr.
-- `.hpc.env` (untracked; copy `.hpc.env.example`) names the cluster's SSH host, work directory and partition. Never commit host or user names: the fork is public.
+- Copy `.hpc.env.example` to untracked `.hpc.env` for SSH host, work directory and partition. Where MPI support varies, use `git config --local mitgcm.mpiNode <node>` for one tested MPI node. Restore Slurm defaults with `git config --local --unset-all mitgcm.mpiNode`. Never commit host or user names.
 - Code reaches the cluster as commits: `make compare` pushes the commit over SSH into a bare repository there. Uncommitted changes are never verified.
 - Cluster jobs spend the owner's core-hour quota. Run the smoke experiment by default; widen with `EXP=` only when the change calls for it.
 
