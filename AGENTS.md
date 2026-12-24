@@ -107,7 +107,7 @@ All commands route through the root `Makefile`. No dev server, type-check, unit-
 | Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
 
 - Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`.
-- Compare proves pure-Fortran parity for the main input set in single-process mode (monitor lines exact, state files byte-identical). No hybrid build exists yet (see the contract below).
+- Compare proves pure-Fortran parity for the main input set in single-process mode. The reference must have monitor lines and at least one `.data`, `.meta` or `.nc` file. No hybrid build exists yet (see the contract below).
 - A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 
 ## Source of Truth & Refactor Contract
@@ -116,7 +116,7 @@ One rule: preserve behavior from the canonical source unless this table explicit
 
 | Surface | Canonical source | Verification |
 |---------|------------------|--------------|
-| Forward-model outputs: `%MON` monitor lines, `.data`/`.meta` state and pickup files | pure Fortran at the oracle pin, built and run on the cluster | `make compare` |
+| All regular files in the run tree except `.gitignore` and `prepare_run.log`, paired by relative path and byte-identical by default | pure Fortran at the oracle pin, built and run on the cluster | `make compare` |
 | Fortran kernels, driver, experiments, reference outputs | the tree at the oracle pin | `make check` |
 | Hybrid (C++ framework) build outputs | pure Fortran at the oracle pin | READINESS GAP: no command builds the hybrid; the recipe is proven by probe only (`migration/FEASIBILITY.md`) |
 | Adjoint and tangent-linear builds | the pure-Fortran driver, unchanged | READINESS GAP: no adjoint compare command |
@@ -309,7 +309,7 @@ Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.
 
 ### Known blind spots (handed to review)
 
-- Compare: covers the experiments that were run, single process, no MPI or threads. Only `%MON` lines of STDOUT are compared; the rest of STDOUT is not.
+- Compare covers only the experiments run, single process, no MPI or threads. It skips symlinks and compares only the exact `%MON` lines of the root `output.txt`. The file count includes that file.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
 - C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.

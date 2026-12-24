@@ -74,15 +74,15 @@ compare_item() {
     expect_item "$label readback by revision through make" 2 "$line" make -s compare-result REV="$4"
   fi
 }
-item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidate=$job_same pin=$job_pin files=2 — exp1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 2 state files identical."
+item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidate=$job_same pin=$job_pin files=4 — exp1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 4 files identical."
 expect_item "defaults" 0 "$item_pass" make -s compare
 expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
 expect_item "select another experiment" 0 "${item_pass//exp1/exp2}" make -s compare EXP=exp2
 expect_item "read another experiment" 0 "${item_pass//exp1/exp2}" make -s compare-result EXP=exp2
 expect_item "prepare another experiment" 0 "=oracle: ${item_ref/exp1/exp2} is ready" make -s oracle-ref EXP=exp2
-compare_item "different output" 1 FAIL "$job_different" unknown "exp1: candidate $job_different differs from pin $job_pin"
+compare_item "different output" 1 FAIL "$job_different" 4 "exp1: candidate $job_different differs from pin $job_pin"
 compare_item "broken candidate" 1 FAIL "$job_broken" 0 "the candidate build or run failed"
-compare_item "incomplete comparison" 2 ERROR "$job_unknown" unknown "exp1: the comparator could not compare the runs"
+compare_item "incomplete comparison" 2 ERROR "$job_pipe" unknown "exp1: the comparator could not compare the runs"
 expect_item "comparison dropped" 2 "make compare-result EXP=exp1 INPUT=alt RUNMODE=mpi REV=$job_different" \
   STUB_ACTION=drop bash "$hpc" compare exp1 "$job_different" alt mpi
 

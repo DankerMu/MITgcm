@@ -1,56 +1,52 @@
 #!/usr/bin/env python3
 """compare-runs.py — compare: a candidate run directory reproduces the reference.
 
-usage: compare-runs.py <reference-run-dir> <candidate-run-dir>
+usage: compare-runs.py single <reference-run-dir> <candidate-run-dir>
 
-Compared, per the refactor contract in AGENTS.md:
-  * monitor statistics: every `%MON` line of output.txt, as exact text, in order;
-  * state files: every `*.data` and `*.meta` regular file, byte for byte, and
-    both directories must hold the same set of them.
+Compare regular files by relative path and byte content, except that the
+top-level output.txt contributes only its %MON lines. Skip input symlinks.
+The reference must contain both monitor statistics and model state.
 
-Symlinks are inputs and are skipped. Every other regular file must be a known
-log, and the run directory must hold no subdirectory; an unrecognized output is
-an error, never a silent skip — extend LOG_PATTERNS, STATE_SUFFIXES or the
-directory handling deliberately when a new output type appears.
-
-exit 0  identical      exit 1  the runs differ      exit 2  nothing comparable
+exit 0  identical      exit 1  the runs differ      exit 2  unable to compare
 """
-import fnmatch
 import os
+import stat
 import sys
 
 STDOUT_NAME = "output.txt"
 MONITOR_TAG = "%MON"
-STATE_SUFFIXES = (".data", ".meta")
-# Files a run writes that carry no model state: timings, warnings, debug logs.
-LOG_PATTERNS = (STDOUT_NAME, "stderr.txt", "STDERR.*", "STDOUT.*", "*.log", "scratch*", ".gitignore")
+STATE_SUFFIXES = (".data", ".meta", ".nc")
+# Checkout metadata and the harness's own preparation log are not model output.
+EXCLUDED = (".gitignore", "prepare_run.log")
 MAX_REPORTED = 20
 
 
 def classify(run_dir):
-    """Return (state file names, unrecognized file names) of one run directory."""
-    state, unknown = [], []
-    for name in sorted(os.listdir(run_dir)):
-        path = os.path.join(run_dir, name)
-        if os.path.islink(path):
-            continue
-        if os.path.isdir(path):
-            # Output written into a subdirectory (MNC, for one) is not compared
-            # yet, so its presence must stop the comparison, not pass through it.
-            unknown.append(name + "/")
-            continue
-        if not os.path.isfile(path):
-            continue
-        if name.endswith(STATE_SUFFIXES):
-            state.append(name)
-        elif not any(fnmatch.fnmatchcase(name, pattern) for pattern in LOG_PATTERNS):
-            unknown.append(name)
-    return state, unknown
+    """Collect regular output paths without following links or losing scan errors."""
+    if not stat.S_ISDIR(os.lstat(run_dir).st_mode):
+        raise ValueError(f"not a run directory: {run_dir}")
+    files = set()
+    pending = [""]
+    while pending:
+        parent = pending.pop()
+        with os.scandir(os.path.join(run_dir, parent)) as entries:
+            for entry in sorted(entries, key=lambda e: e.name):
+                name = os.path.join(parent, entry.name)
+                mode = entry.stat(follow_symlinks=False).st_mode
+                if stat.S_ISLNK(mode):
+                    continue
+                if stat.S_ISDIR(mode):
+                    pending.append(name)
+                elif not stat.S_ISREG(mode):
+                    raise ValueError(f"not a regular file: {name}")
+                elif entry.name not in EXCLUDED:
+                    files.add(name)
+    return files
 
 
 def monitor_lines(run_dir):
     path = os.path.join(run_dir, STDOUT_NAME)
-    with open(path, encoding="utf-8", errors="replace") as handle:
+    with open(path, encoding="utf-8", errors="surrogateescape") as handle:
         return [line.rstrip("\n") for line in handle if MONITOR_TAG in line]
 
 
@@ -71,45 +67,38 @@ def fail_usage(message):
     return 2
 
 
-def main(argv):
-    if len(argv) != 3:
-        return fail_usage("usage: compare-runs.py <reference-run-dir> <candidate-run-dir>")
-    ref_dir, cand_dir = argv[1], argv[2]
-    for label, run_dir in (("reference", ref_dir), ("candidate", cand_dir)):
-        if not os.path.isfile(os.path.join(run_dir, STDOUT_NAME)):
-            return fail_usage(f'{label} run has no {STDOUT_NAME}: "{run_dir}"')
-
-    ref_state, ref_unknown = classify(ref_dir)
-    cand_state, cand_unknown = classify(cand_dir)
-    unknown = sorted(set(ref_unknown) | set(cand_unknown))
-    if unknown:
-        print("compare: unrecognized output files — extend compare-runs.py, do not ignore them:", file=sys.stderr)
-        for name in unknown[:MAX_REPORTED]:
-            print(f'  {name}  matches neither STATE_SUFFIXES nor LOG_PATTERNS', file=sys.stderr)
-        return 2
-
-    ref_mon, cand_mon = monitor_lines(ref_dir), monitor_lines(cand_dir)
+def compare_runs(ref_dir, cand_dir):
+    reference = classify(ref_dir)
+    candidate = classify(cand_dir)
+    if STDOUT_NAME not in reference:
+        return fail_usage(f'reference run has no {STDOUT_NAME}: "{ref_dir}"')
+    ref_mon = monitor_lines(ref_dir)
     if not ref_mon:
         return fail_usage(f'reference {STDOUT_NAME} has no "{MONITOR_TAG}" lines — nothing would be compared')
-    if not ref_state:
-        return fail_usage("reference run has no .data/.meta state files — nothing would be compared")
+    if not any(name.endswith(STATE_SUFFIXES) for name in reference):
+        return fail_usage("reference run has no .data/.meta/.nc state files — nothing would be compared")
 
     violations = []
-    if len(ref_mon) != len(cand_mon):
-        violations.append(f'{STDOUT_NAME}  monitor line count: expected "{len(ref_mon)}", got "{len(cand_mon)}"')
-    for index, (expected, actual) in enumerate(zip(ref_mon, cand_mon), 1):
-        if expected != actual:
-            violations.append(f'{STDOUT_NAME}  monitor line {index} differs: expected "{expected}", got "{actual}"')
-    for name in sorted(set(ref_state) - set(cand_state)):
-        violations.append(f"{name}  state file missing from the candidate run")
-    for name in sorted(set(cand_state) - set(ref_state)):
-        violations.append(f"{name}  state file missing from the reference run")
-    for name in sorted(set(ref_state) & set(cand_state)):
+    paired = reference & candidate
+    if STDOUT_NAME in paired:
+        cand_mon = monitor_lines(cand_dir)
+        if len(ref_mon) != len(cand_mon):
+            violations.append(f'{STDOUT_NAME}  monitor line count: expected "{len(ref_mon)}", got "{len(cand_mon)}"')
+        for index, (expected, actual) in enumerate(zip(ref_mon, cand_mon), 1):
+            if expected != actual:
+                violations.append(f'{STDOUT_NAME}  monitor line {index} differs: expected "{expected}", got "{actual}"')
+    for name in sorted(reference - candidate):
+        violations.append(f"{name}  file missing from the candidate run")
+    for name in sorted(candidate - reference):
+        violations.append(f"{name}  file missing from the reference run")
+    for name in sorted(paired - {STDOUT_NAME}):
         if not same_bytes(os.path.join(ref_dir, name), os.path.join(cand_dir, name)):
-            violations.append(f"{name}  state file differs byte-for-byte")
+            violations.append(f"{name}  file differs byte-for-byte")
 
+    # job.sh checks these two messages together with the exit status.
     if violations:
-        print(f"compare: candidate does not reproduce the reference ({len(violations)} differences):", file=sys.stderr)
+        print(f"compare: candidate does not reproduce the reference ({len(violations)} differences): "
+              f"{len(paired)} files compared", file=sys.stderr)
         for line in violations[:MAX_REPORTED]:
             print(f"  {line}", file=sys.stderr)
         if len(violations) > MAX_REPORTED:
@@ -118,8 +107,19 @@ def main(argv):
               file=sys.stderr)
         return 1
 
-    print(f"compare: {len(ref_mon)} monitor lines and {len(ref_state)} state files identical.")
+    print(f"compare: {len(ref_mon)} monitor lines and {len(paired)} files identical.")
     return 0
+
+
+def main(argv):
+    if len(argv) != 4:
+        return fail_usage("usage: compare-runs.py single <reference-run-dir> <candidate-run-dir>")
+    if argv[1] != "single":
+        return fail_usage(f"unsupported run mode: {argv[1]}")
+    try:
+        return compare_runs(argv[2], argv[3])
+    except (OSError, ValueError) as error:
+        return fail_usage(str(error))
 
 
 if __name__ == "__main__":

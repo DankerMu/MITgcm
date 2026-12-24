@@ -270,32 +270,131 @@ make_run() {
   ln -s /dev/null "$1/input.bin"
 }
 compare="python3 scripts/oracle/compare-runs.py"
+expect_compare() {
+  expect_exact "compare: $1" "$2" "$3" env LC_ALL=C $compare single "$tmp/ref" "$tmp/cand"
+}
 make_run "$tmp/ref" "run one"
 make_run "$tmp/cand" "run two"
-expect_accept "compare (identical state, different timing lines)" $compare "$tmp/ref" "$tmp/cand"
+expect_exact "compare: mode required" 2 "usage: compare-runs.py" $compare "$tmp/ref" "$tmp/cand"
+expect_exact "compare: unknown mode" 2 "unsupported run mode" $compare other "$tmp/ref" "$tmp/cand"
+expect_compare "identical state, different timing lines" 0 "=compare: 2 monitor lines and 4 files identical."
+ln -s "$tmp/ref" "$tmp/run-link"
+expect_exact "compare: run root must be a directory" 2 "not a run directory" $compare single "$tmp/run-link" "$tmp/cand"
 
 sed 's/1.2345678901234E-01$/1.2345678901235E-01/' "$tmp/ref/output.txt" > "$tmp/cand/output.txt"
-expect_reject "compare (last digit of a monitor line)" "monitor line 1 differs" $compare "$tmp/ref" "$tmp/cand"
+expect_compare "last digit of a monitor line" 1 "monitor line 1 differs"
+cp "$tmp/ref/output.txt" "$tmp/cand/output.txt"
+echo "%MON extra" >> "$tmp/cand/output.txt"
+expect_compare "additional monitor line" 1 'monitor line count: expected "2", got "3"'
+cp "$tmp/ref/output.txt" "$tmp/cand/output.txt"
+printf '%%MON value=\377\n' >> "$tmp/ref/output.txt"
+printf '%%MON value=\376\n' >> "$tmp/cand/output.txt"
+expect_compare "invalid bytes in a monitor line remain distinct" 1 "monitor line 3 differs"
+rm -rf "$tmp/ref" && make_run "$tmp/ref" "run one"
 rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
 
 printf 'STATEBYTES-0123456780' > "$tmp/cand/Eta.0000000010.001.001.data"
-expect_reject "compare (one byte of a state file)" "differs byte-for-byte" $compare "$tmp/ref" "$tmp/cand"
+expect_compare "one byte of a state file" 1 "Eta.0000000010.001.001.data  file differs byte-for-byte"
 rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
 
 rm -f "$tmp/cand/Eta.0000000010.001.001.meta"
-expect_reject "compare (state file missing)" "missing from the candidate run" $compare "$tmp/ref" "$tmp/cand"
+expect_compare "state file missing" 1 "Eta.0000000010.001.001.meta  file missing from the candidate run"
 rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
 
 echo "netcdf" > "$tmp/cand/diag.nc"
-expect_reject "compare (unknown output type fails closed)" "unrecognized output files" $compare "$tmp/ref" "$tmp/cand"
-rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
+expect_compare "additional file" 1 "diag.nc  file missing from the reference run
+1 differences): 4 files compared"
+rm "$tmp/cand/diag.nc"
+for side in ref cand; do
+  mkdir -p "$tmp/$side/a/b"
+  echo "$side" > "$tmp/$side/a/b/prepare_run.log"
+  echo "$side" > "$tmp/$side/.gitignore"
+  echo same > "$tmp/$side/a/b/网 格"
+  echo other > "$tmp/$side/网 格"
+done
+mkdir "$tmp/cand/empty"
+ln -s "$tmp/ref/a" "$tmp/cand/link"
+ln -s nowhere "$tmp/ref/dangling"
+touch "$tmp/ref/prepare_run.log" "$tmp/cand/a/.gitignore"
+expect_compare "recursive counts exclude links, empty directories and two basenames" 0 \
+  "=compare: 2 monitor lines and 6 files identical."
+echo diff > "$tmp/cand/a/b/网 格"
+expect_compare "subdirectory, same basename at root" 1 "a/b/网 格  file differs byte-for-byte"
+rm "$tmp/cand/a/b/网 格"
+ln -s "$tmp/ref/a/b/网 格" "$tmp/cand/a/b/网 格"
+expect_compare "a symlink cannot stand in for a file" 1 "a/b/网 格  file missing from the candidate run"
+rm -rf "$tmp/ref" "$tmp/cand"
+make_run "$tmp/ref" one
+make_run "$tmp/cand" two
+mkdir "$tmp/ref/nest" "$tmp/cand/nest"
+for file in diagnostics run.log scratch1 prepare_run.log.1 .gitignore.bak STDERR.0000 nest/output.txt; do
+  echo left > "$tmp/ref/$file"
+  echo rite > "$tmp/cand/$file"
+  expect_compare "$file" 1 "$file  file differs byte-for-byte"
+  rm "$tmp/ref/$file" "$tmp/cand/$file"
+done
+for side in ref cand; do
+  mkfifo "$tmp/$side/nest/fifo"
+  expect_compare "ordinary pipe in $side" 2 "not a regular file: nest/fifo"
+  rm "$tmp/$side/nest/fifo"
+  mkfifo "$tmp/$side/nest/prepare_run.log"
+  expect_compare "pipe in $side" 2 "not a regular file: nest/prepare_run.log"
+  rm "$tmp/$side/nest/prepare_run.log"
+done
+mkdir "$tmp/ref/nest/prepare_run.log"
+touch "$tmp/ref/nest/prepare_run.log/output"
+expect_compare "excluded name applies only to files" 1 "nest/prepare_run.log/output  file missing from the candidate run"
+rm -r "$tmp/ref/nest/prepare_run.log"
+chmod 000 "$tmp/ref/nest"
+expect_compare "directory unreadable" 2 "Permission denied
+nest"
+chmod 700 "$tmp/ref/nest"
+chmod 000 "$tmp/cand/"*.data
+expect_compare "file unreadable" 2 "Permission denied
+Eta.0000000010.001.001.data"
+chmod 600 "$tmp/cand/"*.data
+dd if=/dev/zero of="$tmp/ref/large" bs=1048576 count=1 2>/dev/null
+cp "$tmp/ref/large" "$tmp/cand/large"
+echo a >> "$tmp/ref/large"
+echo b >> "$tmp/cand/large"
+expect_compare "difference beyond the first chunk" 1 "large  file differs byte-for-byte"
+rm "$tmp/ref/large" "$tmp/cand/large"
 
-mkdir "$tmp/cand/mnc_test_0001"
-expect_reject "compare (output subdirectory fails closed)" "mnc_test_0001/" $compare "$tmp/ref" "$tmp/cand"
-rm -rf "$tmp/cand" && make_run "$tmp/cand" "run two"
-
-grep -v '%MON' "$tmp/ref/output.txt" > "$tmp/ref/output.tmp" && mv "$tmp/ref/output.tmp" "$tmp/ref/output.txt"
-expect_reject "compare (reference without monitor lines)" "nothing would be compared" $compare "$tmp/ref" "$tmp/cand"
+rm "$tmp/cand/output.txt"
+expect_compare "missing candidate output" 1 "output.txt  file missing from the candidate run"
+ln -s "$tmp/ref/output.txt" "$tmp/cand/output.txt"
+expect_compare "symlinked candidate output" 1 "output.txt  file missing from the candidate run"
+rm "$tmp/cand/output.txt"
+mv "$tmp/ref/output.txt" "$tmp/cand/output.txt"
+expect_compare "missing reference output" 2 "reference run has no output.txt"
+ln -s "$tmp/cand/output.txt" "$tmp/ref/output.txt"
+expect_compare "symlinked reference output" 2 "reference run has no output.txt"
+rm "$tmp/ref/output.txt"
+grep -v '%MON' "$tmp/cand/output.txt" > "$tmp/ref/output.txt"
+expect_compare "reference without monitor lines" 2 "nothing would be compared"
+cp "$tmp/cand/output.txt" "$tmp/ref/output.txt"
+rm "$tmp/"{ref,cand}/*.{data,meta}
+touch "$tmp/"{ref,cand}/{.gitignore,diagnostic}
+ln -s diagnostic "$tmp/ref/link.nc"
+expect_compare "no reference state" 2 "no .data/.meta/.nc state files"
+for file in nest/only.data nest/only.meta nest/only.nc; do
+  echo a > "$tmp/ref/$file"
+  echo a > "$tmp/cand/$file"
+  expect_compare "$file alone" 0 "=compare: 2 monitor lines and 3 files identical."
+  echo b > "$tmp/cand/$file"
+  expect_compare "$file differs" 1 "$file  file differs byte-for-byte"
+  rm "$tmp/ref/$file" "$tmp/cand/$file"
+done
+touch "$tmp/"{ref,cand}/state.data "$tmp/ref/d"{11..30}
+expect_compare "at the report limit" 1 "20 differences): 3 files compared
+d30  file missing from the candidate run"
+expect_accept "compare: no omitted detail" test "${out#*... and }" = "$out"
+touch "$tmp/ref/d31"
+expect_compare "over the report limit" 1 "21 differences): 3 files compared
+d11  file missing from the candidate run
+d30  file missing from the candidate run
+... and 1 more"
+expect_accept "compare: twenty details" test "$(printf '%s\n' "$out" | grep -c '^  d[0-9]')" -eq 20
 
 # ── 15. Oracle driver configuration ────────────────────────────
 expect_reject "oracle driver without connection settings (fails loud)" "MITGCM_HPC_HOST is not set" \

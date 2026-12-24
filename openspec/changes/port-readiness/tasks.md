@@ -35,9 +35,9 @@ Minimal mergeable slice: 任务 2.1 的夹具与桩工具先合并。它只动�
 
 ## 3. 比对器：递归遍历与默认逐字节
 
-- [ ] 3.1 `scripts/oracle/compare-runs.py`：命令行增加运行方式参数（本组只有 `single`）；递归遍历两份输出，按相对路径配对普通文件，跳过符号链接；文件集合不同判为不同；默认逐字节；`.gitignore` 与 `prepare_run.log` 不比对也不计入文件集合，名单写死且只有这两个；非普通文件以退出码 2 停下；参考没有任何 `.data`、`.meta` 或 `.nc` 状态文件时以退出码 2 停下。本组的标准输出仍按 `%MON` 行规则。验证：夹具用例“子目录里的文件不同被拒”“没有专门规则的文件不同被拒”“只在一侧的文件被拒”“`prepare_run.log` 不同仍通过”“`.gitignore` 只在一侧仍通过”“名单之外的 `.log` 文件不同被拒”“管道文件得退出码 2”“参考的标准输出没有 `%MON` 行得退出码 2”“参考只有 `.gitignore`、日志和诊断文本、没有状态文件得退出码 2”“参考的状态文件只有 `.nc` 时这一项检查通过”通过
-- [ ] 3.2 集群证据：`make compare`（冒烟实验）结论为 `PASS`，结论行的文件数覆盖运行目录里除 `.gitignore` 与 `prepare_run.log` 之外的全部普通文件
-- [ ] 3.3 `AGENTS.md` 的 Source of Truth 表与已知盲区、`constraints.yaml` 的 `compare_depth` 改为新规则；`CONTEXT.md` 的 Core Invariants 第一条与 Public Interfaces 表里“State and pickup files”一行改为“运行输出里的每个普通文件，默认逐字节”。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 里不再有“只比 `.data`/`.meta`”的表述
+- [x] 3.1 `scripts/oracle/compare-runs.py`：命令行增加运行方式参数（本组只有 `single`）；递归遍历两份输出，按相对路径配对普通文件，跳过符号链接；文件集合不同判为不同；默认逐字节；`.gitignore` 与 `prepare_run.log` 不比对也不计入文件集合，名单写死且只有这两个；非普通文件以退出码 2 停下；参考没有任何 `.data`、`.meta` 或 `.nc` 状态文件时以退出码 2 停下。本组的标准输出仍按 `%MON` 行规则。验证：夹具用例“子目录里的文件不同被拒”“没有专门规则的文件不同被拒”“只在一侧的文件被拒”“`prepare_run.log` 不同仍通过”“`.gitignore` 只在一侧仍通过”“名单之外的 `.log` 文件不同被拒”“管道文件得退出码 2”“参考的标准输出没有 `%MON` 行得退出码 2”“参考只有 `.gitignore`、日志和诊断文本、没有状态文件得退出码 2”“参考的状态文件只有 `.nc` 时这一项检查通过”通过
+- [x] 3.2 集群证据：`make compare`（冒烟实验）结论为 `PASS`，结论行的文件数覆盖运行目录里除 `.gitignore` 与 `prepare_run.log` 之外的全部普通文件
+- [x] 3.3 `AGENTS.md` 的 Source of Truth 表与已知盲区、`constraints.yaml` 的 `compare_depth` 改为新规则；`CONTEXT.md` 的 Core Invariants 第一条与 Public Interfaces 表里“State and pickup files”一行改为“运行输出里的每个普通文件，默认逐字节”。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；`CONTEXT.md` 里不再有“只比 `.data`/`.meta`”的表述
 
 Suggested fixture level: expanded - 改变比对器接受和拒绝的输出集合，是对拍的判定语义
 Minimal mergeable slice: atomic - 遍历方式和默认规则是同一处判断；只改一半会让子目录里的文件既不报错也不被比对
