@@ -50,8 +50,8 @@ C++ takes over the execution environment (`eesupp/src`) and the driver above the
 ### Dependency policy
 
 - No package manifest or lockfile exists. Guard tools are pinned in `constraints.yaml` `stack.tools` and run through `uvx`.
-- No third-party C++ library enters without the owner's approval (review-only).
-- A C++ build must not need CMake on the compute nodes: it is not installed there.
+- No third-party C++ library enters without the owner's approval (review-only). C++ builds must not need CMake on compute nodes, which lack it.
+- MPI submissions use local curl to stage the pinned Open MPI source in `refactor_contract.oracle`. The first compute job builds it under the shared work directory using GCC and gfortran. Later jobs verify and reuse it. Installation failure stops the job.
 
 ## Directory Map
 

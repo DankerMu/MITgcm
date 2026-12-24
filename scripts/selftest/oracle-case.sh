@@ -5,6 +5,8 @@ cd "$job_source" || exit 1
 cp -R "$fx/scripts" "$fx/constraints.yaml" "$fx/Makefile" . || exit 1
 rewrite_constraint '^    pin: .*$' "    pin: \"$job_pin\""
 rewrite_constraint '^    smoke_experiment: .*$' '    smoke_experiment: "exp1"'
+rewrite_constraint '^    openmpi_version: .*$' "    openmpi_version: \"$mpi_version\""
+rewrite_constraint '^    openmpi_sha256: .*$' "    openmpi_sha256: \"$mpi_digest\""
 item_dir="$tmp/scratch/zoltan/cases"
 item_jobs="$item_dir/jobs/exp1"
 item_pin="$item_jobs/input/single/$job_pin"
@@ -80,10 +82,23 @@ expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 I
 item_mpi="${item_pass//single/mpi}"
 item_mpi="${item_mpi/files=4/files=28}"
 item_mpi="${item_mpi/4 files/28 files}"
-expect_item "MPI comparison" 0 "$item_mpi" make -s compare RUNMODE=mpi
-expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready" make -s oracle-ref RUNMODE=mpi
+expect_item "MPI bad download" 2 "stage Open MPI" MPI_BAD_PAYLOAD=1 make -s compare RUNMODE=mpi
+expect_accept "MPI bad archive not submitted" test ! -s "$item_calls"
+expect_item "MPI comparison" 0 "$item_mpi
+project Open MPI $mpi_version built" make -s compare RUNMODE=mpi
+expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready
+=oracle: project Open MPI $mpi_version" make -s oracle-ref RUNMODE=mpi
 expect_item "MPI readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
 expect_item "single readback after MPI" 0 "$item_pass" make -s compare-result
+expect_accept "MPI fetched once after bad download" test "$(cat "$job_root/fetches")" = $'fetch\nfetch'
+rewrite_constraint '^    openmpi_sha256: .*$' '    openmpi_sha256: "broken"'
+expect_item "bad digest" 2 "invalid Open MPI" make -s compare RUNMODE=mpi
+expect_item "bad MPI settings bypassed on readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
+expect_item "bad MPI settings bypassed for single" 0 "$item_pass" make -s compare
+rewrite_constraint '^    openmpi_sha256: .*$' "    openmpi_sha256: \"$mpi_digest\""
+rewrite_constraint '^    openmpi_version: .*$' '    openmpi_version: "../4"'
+expect_item "bad MPI version" 2 "invalid Open MPI" make -s oracle-ref RUNMODE=mpi
+rewrite_constraint '^    openmpi_version: .*$' "    openmpi_version: \"$mpi_version\""
 
 # Only this checkout's current MPI node can constrain a new submission.
 git config --file "$tmp/global" mitgcm.mpiNode qn070 || exit 1

@@ -2,11 +2,14 @@
 # The launcher must be invoked only for an MPI build. The model writes its
 # monitor statistics on rank zero. The launcher's own monitor is a decoy.
 export JOB_MPI_VERSION=4.1.0 JOB_LAUNCHES="$job_root/launches"
-cat > "$job_tools/mpirun" <<'STUB'
+mpi_version=$JOB_MPI_VERSION
+mpi_pkg="$job_root/openmpi"
+mkdir "$mpi_pkg"
+cat > "$mpi_pkg/mpirun" <<'STUB'
 #!/bin/sh
 if [ "$1" = --version ]; then
   if [ "$JOB_MPI_VERSION" = broken ]; then echo "partial version"; exit 1; fi
-  echo "$JOB_MPI_VERSION"
+  echo "mpirun (Open MPI) $JOB_MPI_VERSION"
   exit 0
 fi
 [ "$1" = --oversubscribe ] && [ "$2" = -np ] && [ -f ../build/mpi-build ] || exit 12
@@ -51,7 +54,8 @@ if [ -f no_rank ]; then rm STDOUT.0005; fi
 if [ -f warning ]; then echo "warning" >> STDERR.0004; fi
 if [ -f late_mpi ]; then exit 19; fi
 STUB
-chmod +x "$job_tools/mpirun"
+chmod +x "$mpi_pkg/mpirun"
+. "$repo_root/scripts/selftest/openmpi.sh" || exit 1
 
 candidate_job bad-size code/SIZE.h_mpi '     & nPx = 2,' '     & nPy = 1+2,'
 mpi_bad=$job_sha
@@ -99,12 +103,48 @@ expect_accept "MPI reads candidate layout" test "$(tail -1 "$JOB_LAUNCHES")" = 1
 expect_job "MPI nonzero rank diagnostic" 1 FAIL "differs from pin" cand "STDERR.0004  line 1 differs" run_job compare "$mpi_warning"
 expect_job "MPI other monitors cannot replace rank zero" 2 ERROR "could not compare" "ref cand" \
   'reference STDOUT.0000 has no "%MON"' submit_job "$job_dir" exp1 "$mpi_silent" "$job_same" fixture_a 2 compare ""
-JOB_MPI_VERSION=4.1.1
+# The digest and the build environment distinguish both installs and references.
+mpi_saved=$mpi_digest
+cp "$mpi_tar" "$mpi_tar.saved"
+mpi_builds="$job_dir/openmpi/builds"
+expect_accept "same install used once" test "$(cat "$mpi_builds")" = building
+expect_accept "MPI used allocated cores" grep -Fxq -- -j2 "$job_dir"/openmpi/*/bin/jobs
+JOB_COMPILER=14.2
+expect_job "MPI different compiler" 0 PASS "files=28" "ref cand" "project Open MPI $mpi_version built" run_job compare "$job_same"
+JOB_COMPILER=13.3.0
+touch "$mpi_pkg/change"
+mpi_pack
+expect_job "MPI different source" 0 PASS "files=28" "ref cand" "project Open MPI $mpi_version built" run_job compare "$job_same"
+expect_accept "MPI distinct installs" test "$(wc -l < "$mpi_builds")" -eq 3
+mpi_digest=$mpi_saved
+echo corrupt > "$mpi_tar"
+expect_job "MPI bad transfer" 2 ERROR "Open MPI" "" "" run_job compare "$job_same"
+for mpi_error in reject missing; do
+  touch "$mpi_pkg/$mpi_error"
+  mpi_pack
+  expect_job "MPI $mpi_error compare" 2 ERROR "Open MPI" "" "" run_job compare "$job_same"
+  expect_job "MPI $mpi_error ref" 2 unavailable "Open MPI" "" "" run_job ref "$job_pin"
+  rm "$mpi_pkg/$mpi_error"
+done
+mv "$mpi_tar.saved" "$mpi_tar"
+mpi_digest=$mpi_saved
+expect_job "MPI original install reused" 0 PASS "files=28" cand "project Open MPI $mpi_version reused" run_job compare "$job_same"
+for mpi_wrapper in "$job_dir"/openmpi/*/bin/mpicc; do rm "$mpi_wrapper"; done
+expect_job "MPI damaged cache" 2 ERROR "Open MPI" "" "" run_job compare "$job_same"
+fresh_job mpi-race
+run_job compare "$job_same" > "$job_root/race.log" 2>&1 &
+mpi_pid=$!
+expect_accept "MPI parallel preparation" run_job ref "$job_pin"
+wait "$mpi_pid"
+expect_accept "MPI parallel comparison" test "$?" -eq 0
+expect_accept "MPI concurrent install once" test "$(cat "$job_dir/openmpi/builds")" = building
+
+JOB_MPI_VERSION=4.1.1 mpi_version=4.1.1
 expect_job "MPI version changed" 0 ready "exp1/input/mpi/$job_pin" ref "$job_built" run_job ref "$job_pin"
 for JOB_MPI_VERSION in broken "" " "; do
   expect_job "MPI version unavailable" 2 ERROR "MPI version" "" "" run_job compare "$job_same"
 done
-JOB_MPI_VERSION=4.1.0
+JOB_MPI_VERSION=4.1.0 mpi_version=4.1.0
 expect_job "MPI original version cached" 0 PASS "files=28" cand "$job_cached" run_job compare "$job_same"
 
 # Only the interleaving may change. In particular, reassigned preserves the

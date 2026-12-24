@@ -101,6 +101,7 @@ fingerprint() {
   echo "genmake2 flags: $GENMAKE_FLAGS"
   echo "run mode: $RUNMODE"
   if [ "$RUNMODE" = mpi ]; then
+    echo "project Open MPI: $mpi_key"
     echo "MPI version: $mpi_version"
     echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
   fi
@@ -143,7 +144,7 @@ checkout() {
 launch_mpi() {
   mkdir mpi-streams || { echo "oracle: cannot create mpi-streams" >&2; return 1; }
   # dome uses twelve processes on an eight-core allocation.
-  mpirun --oversubscribe -np "$1" /bin/sh -c '
+  "$MPI_HOME/bin/mpirun" --oversubscribe -np "$1" /bin/sh -c '
     rank=${OMPI_COMM_WORLD_RANK-}
     case "$rank" in ""|*[!0-9]*|0?*) echo "oracle: invalid MPI rank" >&2; exit 1 ;; esac
     [ "$rank" -lt "$1" ] || { echo "oracle: MPI rank out of range" >&2; exit 1; }
@@ -255,7 +256,18 @@ case "$RUNMODE" in
     if [ "$MODE" = compare ]; then
       cand_ranks=$(mpi_ranks "$CAND") || give_up "missing or invalid code/SIZE.h_mpi at $CAND"
     fi
-    mpi_version=$(mpirun --version) && [[ $mpi_version = *[![:space:]]* ]] || give_up "cannot read MPI version"
+    read -r mpi_version mpi_digest < "$JOBDIR/openmpi.pin" || give_up "missing Open MPI pin"
+    mpi_install=$(python3 "$JOBDIR/openmpi.py" prepare "$DIR" "$NJOBS" 2>/dev/null) ||
+      give_up "project Open MPI preparation failed: ${mpi_install:-installer unavailable}"
+    read -r mpi_action mpi_key <<< "$mpi_install"
+    [[ $mpi_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid Open MPI installation"
+    unset OPAL_PREFIX OMPI_CC OMPI_FC OMPI_F77 OMPI_CXX
+    export MPI_HOME="$DIR/openmpi/$mpi_key"
+    export PATH="$MPI_HOME/bin:$PATH" LD_LIBRARY_PATH="$MPI_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export MPI_INC_DIR="$MPI_HOME/include" CC="$MPI_HOME/bin/mpicc" FC="$MPI_HOME/bin/mpif77" F90C="$MPI_HOME/bin/mpif90"
+    banner=$("$MPI_HOME/bin/mpirun" --version 2>/dev/null) &&
+      [ "${banner%%$'\n'*}" = "mpirun (Open MPI) $mpi_version" ] || give_up "cannot read MPI version from project Open MPI"
+    echo "oracle: project Open MPI $mpi_version $mpi_action, source $mpi_digest, installation $mpi_key"
     ;;
   *) give_up "unsupported input or run mode" ;;
 esac

@@ -180,6 +180,22 @@ MPI 运行方式下，`code/` 下每个 `<名字>_mpi` MUST 在构建时取代 `
 - **WHEN** 指定 `EXP=cpl_aim+ocn RUNMODE=single`
 - **THEN** 结论为 `ERROR`，退出码为 2
 
+### Requirement: 项目提供 MPI 工具链
+
+MPI 对拍与参考准备 MUST 使用经校验的同一项目工具链进行编译、链接和启动。参考缓存的指纹 MUST 区分工具链来源。安装失败 MUST NOT 回退到系统 MPI。单进程和只读重读 MUST NOT 触发安装。
+
+#### Scenario: 节点没有系统 MPI
+- **WHEN** 在没有可用系统 MPI 的计算节点运行 MPI 对拍
+- **THEN** 作业用项目提供的编译包装器、头文件、库和启动器完成参考与候选的运行
+
+#### Scenario: 多个作业请求同一安装
+- **WHEN** 两个作业并发准备相同工具链，或后续作业再次请求它
+- **THEN** 只有完整的安装可被复用，后续作业无需重复构建
+
+#### Scenario: 项目工具链不可用
+- **WHEN** 校验、构建、安装或激活失败且无法恢复
+- **THEN** 退出码为 2，不报告成功，不转用系统 MPI，不把未完成的安装供其它作业使用
+
 ### Requirement: 参考构建与缓存
 
 参考 MUST 始终是锁定版本的纯 Fortran 构建。缓存的参考输出 MUST 只在指纹完全一致时复用；指纹 MUST 包含编译器版本、机器架构、CPU 型号、optfile 的校验和、genmake2 选项、运行方式、MPI 版本和 NetCDF Fortran 软件包版本。

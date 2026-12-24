@@ -190,6 +190,7 @@ finish() {
   if [ "$mode" = ref ]; then
     [ "$status" != unavailable ] || die "$reference: $detail"
     [ "$data" = "ready"$'\n'"$item/$pin" ] && [ "$1" -eq 0 ] || die "$reference: no valid preparation record; $retry"
+    [ "$runmode" != mpi ] || echo "oracle: project Open MPI $version"
     echo "oracle: $reference is ready"
     exit 0
   fi
@@ -269,6 +270,21 @@ git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs > /dev/null 2
 ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
 ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
   die "cannot upload job.sh (exit status $?)"
+if [ "$runmode" = mpi ]; then
+  version=$(constraint refactor_contract.oracle.openmpi_version) || exit 2
+  digest=$(constraint refactor_contract.oracle.openmpi_sha256) || exit 2
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $digest =~ ^[0-9a-f]{64}$ ]] || die "invalid Open MPI pin"
+  ssh_do "cat > '$jobdir/openmpi.py' && echo '$version $digest' > '$jobdir/openmpi.pin'" \
+    < "$ROOT/scripts/oracle/openmpi.py" > /dev/null || die "cannot upload Open MPI installer"
+  # Compute nodes have no download requirement. Only send a missing or bad source.
+  if ! ssh_do "python3 '$jobdir/openmpi.py' check '$remote_dir'" > /dev/null; then
+    url="https://download.open-mpi.org/release/open-mpi/v${version%.*}/openmpi-$version.tar.bz2"
+    curl -qfsSL --proto '=https' "$url" 2>/dev/null |
+      ssh_do "python3 '$jobdir/openmpi.py' receive '$remote_dir'" > /dev/null
+    statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[*]}" = "0 0" ] || die "cannot stage Open MPI (download, transfer or checksum failure)"
+  fi
+fi
 if [ "$mode" = compare ]; then
   ssh_do "cat > '$jobdir/compare-runs.py'" < "$ROOT/scripts/oracle/compare-runs.py" > /dev/null ||
     die "cannot upload compare-runs.py (exit status $?)"
