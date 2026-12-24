@@ -17,11 +17,6 @@ strictness_profile:
   chosen_by_user: true
   scope: "fork-owned files (C++ root, scripts, hooks, control plane); upstream-owned trees are exempt, see exemptions"
   downgrades:
-    - control: tdd_enforcement
-      profile_default: "required, changed production files need a paired test"
-      chosen: deferred
-      trigger: "the first C++ build target lands in the repository"
-      reason: "no C++ test framework exists yet"
     - control: sast
       profile_default: "Semgrep or CodeQL plus clang-tidy, CI block"
       chosen: "cppcheck only (scripts/guards/check-static.sh)"
@@ -169,7 +164,8 @@ testing:
     severity: "block"
   tdd_mode:
     value: "required"
-    severity: "deferred, see strictness_profile.downgrades tdd_enforcement"
+    severity: "block"
+    enforced_by: "scripts/guards/check-test-pairing.sh (pre-commit and make check), make test in CI"
   forbid_mock_of_system_under_test:
     value: true
 
@@ -220,6 +216,14 @@ verification:
       command: "make check"
       evidence: "exit-code+per-guard-summary"
       required_at: "L2+"
+    unit_tests:
+      command: "make test"
+      evidence: "all C++ tests pass, or zero files with no sources or tests"
+      required_at: "L3+"
+    coverage:
+      command: "make coverage"
+      evidence: "each C++ source meets testing.min_line_coverage, or zero files with no sources"
+      required_at: "L3+"
     guard_self_proof:
       command: "make test-guardrails"
       evidence: "per-guard PASS lines, zero failed"
@@ -390,7 +394,7 @@ iteration_gates:
 # ── Environments ───────────────────────────────────────────────
 
 environments:
-  local: "edit + static guards; no model builds or runs"
+  local: "edit, static guards, standalone C++ tests and coverage only. Model builds and runs stay on the cluster"
   verification_cluster: "build, run and compare through make oracle-ref / make compare only"
   prod: "none"
   enforced_by: "AGENTS.md Environment tiers (review-only)"

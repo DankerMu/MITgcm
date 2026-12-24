@@ -48,6 +48,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Static guards
         run: make check
+      - name: Unit tests
+        # Exercise OpenMP branches in the ordinary build as well as under coverage.
+        env:
+          CXXFLAGS: -fopenmp
+        run: make test
       - name: Coverage
         # The gate judges the build with OpenMP on; Apple's clang has none, so a local run cannot.
         env:
