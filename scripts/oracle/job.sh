@@ -1,8 +1,8 @@
 #!/bin/bash
-# scripts/oracle/job.sh — runs inside a Slurm job on a compute node of the
-# verification cluster. Submitted by scripts/oracle/hpc.sh; not run by hand.
+# scripts/oracle/job.sh — hpc.sh calls prepare-netcdf on the login node,
+# then submits the build and run to a compute node via Slurm.
 #
-# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE
+# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE [prepare-netcdf]
 #   DIR      oracle work directory on the cluster (layout below)
 #   EXP      experiment name under verification/
 #   PIN      oracle pin: the commit whose pure-Fortran build is the reference
@@ -31,7 +31,10 @@
 #   references/EXP/INPUT/RUNMODE/PIN/ harness, slurm.log and preparation
 set -u
 
-if [ "$#" -ne 10 ]; then
+nc_action=check
+if [ "$#" -eq 11 ] && [ "${11}" = prepare-netcdf ]; then
+  nc_action=prepare
+elif [ "$#" -ne 10 ]; then
   echo "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE" >&2
   exit 2
 fi
@@ -44,8 +47,7 @@ case "$MODE" in
   compare) JOBDIR="$DIR/jobs/$ITEM/$CAND" record=verdict; identity="$identity candidate=$CAND" ;;
   *) echo "oracle: unknown mode \"$MODE\"" >&2; exit 2 ;;
 esac
-mkdir -p "$DIR/src"
-rm -f "$JOBDIR/$record" || exit 2
+[ "$nc_action" = prepare ] || rm -f "$JOBDIR/$record" || exit 2
 
 # Publish the two lines together so a concurrent reader cannot see half a record.
 publish() {
@@ -60,13 +62,29 @@ verdict() {
 
 # give_up DETAIL — end without a judgment of the candidate.
 give_up() {
+  # A successful preflight leaves prior results intact until submission.
+  if [ "$nc_action" = prepare ]; then
+    rm -f "$JOBDIR/$record" "$JOBDIR/slurm.log" || exit 1
+  fi
   if [ "$MODE" = ref ]; then
     publish unavailable "$1"
   else
     verdict ERROR "$1"
   fi
+  [ "$nc_action" != prepare ] || echo "${NC_REQUEST:-} published"
   exit 2
 }
+
+nc_install=$(python3 "$JOBDIR/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null) ||
+  give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
+read -r nc_version nc_key <<< "$nc_install"
+[[ $nc_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid NetCDF Fortran installation"
+if [ "$nc_action" = prepare ]; then
+  echo "${NC_REQUEST:-} ready"
+  exit 0
+fi
+export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_key/prefix"
+mkdir -p "$DIR/src"
 
 # cleanup — remove what this job made with mktemp, and nothing else. A failure is
 # only reported: the verdict stands.
@@ -100,6 +118,7 @@ fingerprint() {
   [ "${statuses[0]}" -eq 0 ] || return 1
   echo "genmake2 flags: $GENMAKE_FLAGS"
   echo "genmake2: reject disabled packages" # cached outputs from unchecked builds are not evidence
+  echo "NetCDF Fortran: $nc_version $nc_key"
   echo "run mode: $RUNMODE"
   if [ "$RUNMODE" = mpi ]; then
     echo "project Open MPI: $mpi_key"
@@ -206,10 +225,19 @@ build_and_run() {
     echo "oracle: build failed in $exp_dir/build" >&2
     if [ -n "$build_problem" ]; then
       echo "  $build_problem" >&2
+      # genmake2 keeps the failed NetCDF link probe in its own log.
+      sed -n '/^==> try again with added .*netcdff/,/set HAVE_NETCDF=/p' "$exp_dir/build/genmake.log" \
+        2>/dev/null | tail -n 12 | sed 's/^/  /' >&2
     else
       tail -n 15 "$exp_dir/build/genmake.out" "$exp_dir/build/make.log" 2>/dev/null | sed 's/^/  /' >&2
     fi
     return 1
+  fi
+  if nm --defined-only "$exp_dir/build/mitgcmuv" 2>/dev/null | awk '
+    $NF == "mnc_init_" { mnc = 1 }
+    $NF == "nf_create_" { netcdf = 1 }
+    END { exit !(mnc && netcdf) }'; then
+    echo "oracle: ${1##*/} mnc compiled and linked with static NetCDF Fortran $nc_version"
   fi
   (
     cd "$exp_dir/run" || exit 1
@@ -258,6 +286,9 @@ build_and_run() {
     tail -n 10 "$exp_dir/run/output.txt" "$exp_dir/run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
     return 1
   }
+  local nc_count
+  nc_count=$(find "$exp_dir/run" -mindepth 2 -type f -name '*.nc' -print | wc -l)
+  echo "oracle: ${1##*/} nested NetCDF outputs: $nc_count"
 }
 
 # store RUN — copy the run directory RUN, subdirectories included since the

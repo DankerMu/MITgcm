@@ -77,11 +77,11 @@ Minimal mergeable slice: atomic - 只有一条检查和它的夹具用例
 
 落地顺序：本组在第 9 组（MPI 运行方式）之后落地，见本文件开头的约定。
 
-- [ ] 7.1 可行性关口，本组的第一个任务，只做到能在计算节点上得出链接结论的程度：`constraints.yaml` 记录 `refactor_contract.oracle.netcdf_fortran.version`、`refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha256`、`refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256`；`hpc.sh` 在登录节点下载两个软件包、解包到工作目录、整理出只含头文件和静态库的前缀目录；`job.sh` 通过 `NETCDF_ROOT` 使用它。然后在本组的分支上做集群证据：对任务 6.2 的同一个实验运行 `make compare`，日志显示两侧的 `mnc` 都被编译并链接成功。链接失败：停止本组，把脱敏后的链接错误报给所有者，不尝试别的安装方式，也不做本组后面的任务
-- [ ] 7.2 依赖准备的出错路径：软件包的校验和与记录不符时结论 `ERROR` 且不构建；工作目录里没有依赖时在提交作业之前先准备，准备失败以退出码 2 停下。验证：夹具用例“校验和不符得 `ERROR` 且不构建”“依赖缺失时先准备”“准备失败得退出码 2”通过
-- [ ] 7.3 指纹加入 NetCDF Fortran 软件包的版本。验证：夹具用例“软件包版本变化后重建参考”通过
-- [ ] 7.4 集群证据：对同一个实验运行 `make compare` 与 `make compare REV=<锁定版本>`（锁定版本重新构建后与参考输出比对），结论都是 `PASS`，结论行的文件数包含子目录里的 `.nc` 文件。后者证明两次构建的 NetCDF 文件除三个构建身份属性外没有别的差异
-- [ ] 7.5 `AGENTS.md` 的依赖政策与 `constraints.yaml` 的 `dependencies` 记录这项依赖及所有者的批准日期。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
+- [x] 7.1 可行性关口，本组的第一个任务，只做到能在计算节点上得出链接结论的程度：`constraints.yaml` 记录 `refactor_contract.oracle.netcdf_fortran.version`、`refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha256`、`refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256`；`hpc.sh` 在登录节点下载两个软件包、解包到工作目录、整理出只含头文件和静态库的前缀目录；`job.sh` 通过 `NETCDF_ROOT` 使用它。然后在本组的分支上做集群证据：对任务 6.2 的同一个实验运行 `make compare`，日志显示两侧的 `mnc` 都被编译并链接成功。链接失败：停止本组，把脱敏后的链接错误报给所有者，不尝试别的安装方式，也不做本组后面的任务
+- [x] 7.2 依赖准备的出错路径：软件包的校验和与记录不符时结论 `ERROR` 且不构建；工作目录里没有依赖时在提交作业之前先准备，准备失败以退出码 2 停下。验证：夹具用例“校验和不符得 `ERROR` 且不构建”“依赖缺失时先准备”“准备失败得退出码 2”通过
+- [x] 7.3 指纹加入 NetCDF Fortran 软件包的版本。验证：夹具用例“软件包版本变化后重建参考”通过
+- [x] 7.4 集群证据：对同一个实验运行 `make compare` 与 `make compare REV=<锁定版本>`（锁定版本重新构建后与参考输出比对），结论都是 `PASS`，结论行的文件数包含子目录里的 `.nc` 文件。后者证明两次构建的 NetCDF 文件除三个构建身份属性外没有别的差异
+- [x] 7.5 `AGENTS.md` 的依赖政策与 `constraints.yaml` 的 `dependencies` 记录这项依赖及所有者的批准日期。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
 Suggested fixture level: expanded - 引入外部依赖的下载、校验和路径处理
 Minimal mergeable slice: atomic - 依赖准备、`NETCDF_ROOT` 和指纹三者缺一，要么构建不出带 `mnc` 的可执行文件，要么缓存会跨版本误用；任务 7.1 的关口在本组的分支上执行，早于 PR 合并

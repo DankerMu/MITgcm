@@ -194,6 +194,9 @@ finish() {
     echo "oracle: $reference is ready"
     exit 0
   fi
+  if [ "${1:-}" = 2 ] && [ "$status" != ERROR ]; then
+    die "NetCDF Fortran preparation error record unavailable"
+  fi
   [ -n "$detail" ] || status=""
   if [ "$mode" = result ] && [ -n "$status" ]; then
     print_log "tail -n 25"
@@ -270,6 +273,22 @@ git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs > /dev/null 2
 ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
 ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
   die "cannot upload job.sh (exit status $?)"
+nc_version=$(constraint refactor_contract.oracle.netcdf_fortran.version) || exit 2
+nc_dev=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha256) || exit 2
+nc_lib=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256) || exit 2
+ssh_do "cat > '$jobdir/netcdf-fortran.py'" < "$ROOT/scripts/oracle/netcdf-fortran.py" > /dev/null ||
+  die "cannot upload the NetCDF Fortran installer"
+job="'$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'"
+# SSH or shell startup can return the same status as job.sh. Require this
+# invocation to acknowledge preparation or publication before using its result.
+nc_request="netcdf-$$-$RANDOM-$RANDOM"
+nc_reply=$(printf '%s %s %s\n' "$nc_version" "$nc_dev" "$nc_lib" |
+  ssh_do "cd '$remote_dir' && cat > '$jobdir/netcdf-fortran.pin' && NC_REQUEST=$nc_request bash $job prepare-netcdf")
+case "$?:${nc_reply##*$'\n'}" in
+  "0:$nc_request ready") ;;
+  "2:$nc_request published") finish 2 ;;
+  *) die "cannot prepare NetCDF Fortran on the login node" ;;
+esac
 if [ "$runmode" = mpi ]; then
   version=$(constraint refactor_contract.oracle.openmpi_version) || exit 2
   digest=$(constraint refactor_contract.oracle.openmpi_sha256) || exit 2
@@ -296,7 +315,7 @@ echo "oracle: submitting $mode for $display at ${sha:0:9} (pin ${pin:0:9}) and w
 # so only a missing job-number line means the submission itself was rejected.
 # That line is streamed: it must reach the user even if the connection drops.
 # -a: a banner that is not UTF-8 must not make grep treat the output as binary.
-ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' '$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'" |
+ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' $job" |
   LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
 statuses=("${PIPESTATUS[@]}")
 if [ "${statuses[0]}" -eq 255 ]; then

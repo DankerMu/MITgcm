@@ -48,9 +48,9 @@ C++ takes over the execution environment (`eesupp/src`) and the driver above the
 | NetCDF reader | Python netCDF4 | 1.7.4 | loaded for `.nc` outputs only, with isolated fixtures via `uv run` |
 
 ### Dependency policy
-
 - No package manifest or lockfile exists. Guard tools are pinned in `constraints.yaml` `stack.tools` and run through `uvx` or `uv run`.
 - No third-party C++ library enters without the owner's approval (review-only). C++ builds must not need CMake on compute nodes, which lack it.
+- The owner approved Ubuntu amd64 `libnetcdff-dev` and `libnetcdff7` on 2026-12-22. Before submission the login node uses curl and dpkg-deb to stage the release pinned in `refactor_contract.oracle.netcdf_fortran`. Both nodes verify both packages and the static Fortran prefix. Failure stops the comparison.
 - MPI submissions use local curl to stage the pinned Open MPI source in `refactor_contract.oracle`. The first compute job builds it under the shared work directory using GCC and gfortran. Later jobs verify and reuse it. Installation failure stops the job.
 
 ## Directory Map
