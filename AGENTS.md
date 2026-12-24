@@ -42,8 +42,8 @@ C++ takes over the execution environment (`eesupp/src`) and the driver above the
 | Kernel language | Fortran 77 fixed-form + CPP macros | gfortran 13.3 on the cluster | retained numerics, unchanged |
 | Framework language | C++ | C++17 | available on every HPC compiler the model targets |
 | Model build | `tools/genmake2` + optfile, per experiment | upstream | hybrid build integration is undecided (readiness gap) |
-| Verification host | Slurm cluster, compute nodes | no CMake there | builds, runs and compares never happen locally |
-| Test runner | oracle compare | `make compare` | a C++ unit-test runner is deferred |
+| Verification host | Slurm cluster, compute nodes | no CMake there | model builds, runs and comparisons stay on the cluster |
+| Test runners | `cxx/test/check.hpp` and oracle compare | C++17 | `make test` runs standalone unit tests locally and in CI. `make compare` verifies the model |
 | Linters | lizard, cppcheck | lizard 1.26.2 | complexity, duplicates, dead code, static analysis |
 | Formatter | clang-format | 23.1.8 | `.clang-format` |
 
@@ -61,7 +61,7 @@ eesupp/        Fortran execution environment, replaced by C++                   
 pkg/           78 Fortran packages, retained as kernels                              (frozen)
 verification/  65 experiment directories, 55 forward: code/, input/, results/; testreport   (frozen)
 tools/         genmake2, build_options/ optfiles (upstream)
-cxx/           the C++ framework; not created yet, every L3 gate applies to it
+cxx/           C++ framework and unit tests (test/check.hpp), subject to every L3 gate
 scripts/       guards/ (static gates), oracle/ (cluster compare), test-guardrails.sh, selftest/ (its cases kept outside the main script)
 migration/     FEASIBILITY.md (gate G0, approved 2026-12-22) and the source census behind it (`make census`)
 .git-hooks/    pre-commit, commit-msg, check-naming.sh
@@ -74,25 +74,22 @@ The frozen-path guard keeps the Fortran trees identical to the oracle pin; the f
 
 ## Development Workflow
 
-### Local setup
-
-Run `make setup` once after clone: hooks on, push to upstream off, `gh` default repository set to `origin`, tool check.
-
 ### Daily commands
 
 | Task | Command |
 |------|---------|
-| Run all static guards / measure C++ line coverage / prove the guards work | `make check` / `make coverage` / `make test-guardrails` |
-| Format C++ / check format | `make fmt` / `make fmt-check` |
-| Size and complexity / duplicate and dead code | `make lint` / `make anti-drift` |
+| Set up once after cloning | `make setup` enables hooks, disables pushes to upstream, sets the `gh` default to `origin` and checks tools |
+| Static guards / test pairing alone / guard self-test | `make check` / `make test-pairing` / `make test-guardrails` |
+| Run C++ unit tests / measure line coverage | `make test` / `make coverage` |
+| Format / check format / size and complexity / duplicate and dead code | `make fmt` / `make fmt-check` / `make lint` / `make anti-drift` |
 | Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept optional `EXP=<experiment> INPUT=input RUNMODE=single` or `RUNMODE=mpi`, defaulting to the single-process smoke case) |
 | Compare a commit / read its stored verdict without submitting a job | `make compare` / `make compare-result` (both also accept `REV=<commit>`, default `HEAD`) |
 
-All commands route through the root `Makefile`. No dev server, type-check, unit-test or local build target exists; add one to the `Makefile` when its tool lands, never as an ad-hoc command.
+All commands route through the root `Makefile`. Add new tools there as targets. Local unit tests and coverage do not build the model. There is no dev server, type-check or local model build target.
 
 ### Environment
 
-- The local machine edits and runs static guards. The model is compiled, run and compared only on the verification cluster's compute nodes.
+- `CXX` selects the test compiler (default `c++`). `CXXFLAGS` applies to every test compile and link. Linux CI sets `-fopenmp` for both tests and coverage. Use `GCOV` to select a matching coverage reader for gcovr.
 - `.hpc.env` (untracked; copy `.hpc.env.example`) names the cluster's SSH host, work directory and partition. Never commit host or user names: the fork is public.
 - Code reaches the cluster as commits: `make compare` pushes the commit over SSH into a bare repository there. Uncommitted changes are never verified.
 - Cluster jobs spend the owner's core-hour quota. Run the smoke experiment by default; widen with `EXP=` only when the change calls for it.
@@ -102,6 +99,7 @@ All commands route through the root `Makefile`. No dev server, type-check, unit-
 | Surface | Verify with | Command | Evidence required |
 |---------|-------------|---------|-------------------|
 | Fork-owned source | every static guard | `make check` | exit code and each guard's summary line |
+| C++ unit tests and coverage | standalone C++17 builds | `make test`, `make coverage` | all tests pass and each file meets the coverage threshold, or 0 files when there are no sources or tests |
 | The guards themselves | dual-assertion self-test on a fixture repo | `make test-guardrails` | per-guard PASS lines, `0 failed` |
 | Fortran behavior of a commit | cluster comparison and readback | `make compare`, `make compare-result` | same `PASS` with experiment, input set, run mode, commit, pin and counts |
 | Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
@@ -235,7 +233,7 @@ Agents check this table before editing. Touching a listed path needs the owner's
 
 - **Attribution**: agent-authored commits end with a `Co-authored-by: <agent name> <noreply address>` trailer.
 - **Skills and scratch**: agent skills live in the untracked `.claude/` directory and do not run in CI. Scratch files live outside the working tree.
-- **Tiers**: local = edit and static guards, no model builds or runs. Cluster = only `make oracle-ref`, `make compare`, `make compare-result`, inside the oracle work directory. Upstream = fetch only.
+- **Tiers**: local = edits, static guards, C++ unit tests and coverage, no model builds or runs. Cluster = only `make oracle-ref`, `make compare`, `make compare-result` on compute nodes inside the oracle work directory. Upstream = fetch only.
 - **Concurrency**: parallel agents use separate worktrees and branches, and rebase onto `master` before a PR. One cluster job per experiment and commit at a time.
 - **Secrets**: never read, print or commit `.hpc.env` or `.hpc.names`; open `.hpc.env.example` instead. No host names, user names or tokens in commits, PRs or logs.
 - **Generated artifacts**: per-experiment `build/` and `run/` contents are untracked and never committed. Reference outputs change only with the oracle pin.
@@ -244,8 +242,8 @@ Agents check this table before editing. Touching a listed path needs the owner's
 
 ### Debugging CI failures (protocol)
 
-1. Classify the failing layer: job `guards` (step `Static guards`, `Coverage` or `Guard self-test`) or job `diff-size-guard`. Take the first actionable error.
-2. Reproduce locally with the same target (`make check`, `make coverage`, `make test-guardrails`), never "something close"; fix the root cause and re-run it.
+1. Classify failures by job (`guards` or `diff-size-guard`). In `guards`, trace the first actionable error to `Static guards`, `Unit tests`, `Coverage` or `Guard self-test`.
+2. Reproduce locally with the corresponding target (`make check`, `make test`, `make coverage` or `make test-guardrails`). Fix the root cause and rerun that target.
 3. An environment mismatch (tool version, OS) becomes a dated entry in `## Important Development Notes`.
 
 ### Evidence requirements
@@ -260,7 +258,7 @@ Agents check this table before editing. Touching a listed path needs the owner's
 | Change surface | Narrowest evidence |
 |---|---|
 | A guard or hook | `make test-guardrails` |
-| C++ under `cxx/` | `make check`, plus `make compare` for each experiment the code runs in |
+| C++ under `cxx/` | `make check`, `make test`, `make coverage`, plus `make compare` for each experiment the code runs in |
 | `scripts/oracle/` | `make test-guardrails` and one `make compare` |
 | Docs and this file | `make check` |
 
@@ -288,6 +286,8 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | Dead code | `scripts/guards/check-dead-code.sh` | pre-commit, `make dead-code`, CI | block |
 | Static analysis | `scripts/guards/check-static.sh` | `make static`, CI | block |
 | Formatter | `.clang-format`, `scripts/guards/check-format.sh` | `make fmt-check`, CI | block |
+| Test pairing by relative path. Each source `.cpp` needs a test. Each test directory `.cpp` must be a `*_test.cpp` for a `.cpp` or `.hpp` | `scripts/guards/check-test-pairing.sh` | pre-commit, `make test-pairing`, `make check`, CI | block |
+| All C++ tests must pass. Sources in `cxx/src`, even headers alone, require at least one test | `scripts/guards/run-tests.sh` | `make test`, CI | block |
 | Coverage, 80% per file | `constraints.yaml` (testing), `scripts/guards/check-coverage.sh` | `make coverage`, CI | block |
 | Frozen oracle paths | `constraints.yaml` (refactor_contract), `scripts/guards/check-frozen.sh` | pre-commit, `make frozen`, CI | block |
 | Legacy size baseline | `constraints.yaml` (baseline), `scripts/guards/check-baseline.sh` | `make baseline`, CI | block |
@@ -305,7 +305,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 
 `constraints.yaml` is the machine-readable source of every threshold and pattern above; change it first. A rule with no entry here is a wish, not a rule.
 
-Deferred gates, each with its trigger in `constraints.yaml` `strictness_profile.downgrades`: TDD pairing, clang-tidy and CodeQL (first C++ build target); release automation (clean cutover); compare as a CI block (self-hosted runner on the cluster).
+Deferred gates and triggers in `constraints.yaml` `strictness_profile.downgrades` include clang-tidy and CodeQL (first C++ build target), release automation (clean cutover) and compare as a CI block (self-hosted runner on the cluster).
 
 ### Known blind spots (handed to review)
 

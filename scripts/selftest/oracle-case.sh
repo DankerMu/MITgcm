@@ -78,8 +78,8 @@ item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidat
 expect_item "defaults" 0 "$item_pass" make -s compare
 expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
 item_mpi="${item_pass//single/mpi}"
-item_mpi="${item_mpi/files=4/files=16}"
-item_mpi="${item_mpi/4 files/16 files}"
+item_mpi="${item_mpi/files=4/files=28}"
+item_mpi="${item_mpi/4 files/28 files}"
 expect_item "MPI comparison" 0 "$item_mpi" make -s compare RUNMODE=mpi
 expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready" make -s oracle-ref RUNMODE=mpi
 expect_item "MPI readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi

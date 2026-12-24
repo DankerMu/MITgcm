@@ -100,7 +100,10 @@ fingerprint() {
   [ "${statuses[0]}" -eq 0 ] || return 1
   echo "genmake2 flags: $GENMAKE_FLAGS"
   echo "run mode: $RUNMODE"
-  [ "$RUNMODE" != mpi ] || echo "MPI version: $mpi_version"
+  if [ "$RUNMODE" = mpi ]; then
+    echo "MPI version: $mpi_version"
+    echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
+  fi
 }
 
 # testreport reads the fixed-form integer assignments. Check both revisions
@@ -133,6 +136,22 @@ checkout() {
     echo "oracle: experiment \"$EXP\" has no code/ and input/ directory at $2" >&2
     return 1
   fi
+}
+
+# MPI forwards worker writes in arrival order. Capture both descriptors before
+# exec, separately from the launcher and the model's own STDOUT/STDERR files.
+launch_mpi() {
+  mkdir mpi-streams || { echo "oracle: cannot create mpi-streams" >&2; return 1; }
+  # dome uses twelve processes on an eight-core allocation.
+  mpirun --oversubscribe -np "$1" /bin/sh -c '
+    rank=${OMPI_COMM_WORLD_RANK-}
+    case "$rank" in ""|*[!0-9]*|0?*) echo "oracle: invalid MPI rank" >&2; exit 1 ;; esac
+    [ "$rank" -lt "$1" ] || { echo "oracle: MPI rank out of range" >&2; exit 1; }
+    dir=mpi-streams/$rank
+    mkdir "$dir" || exit 1
+    set -C
+    exec ../build/mitgcmuv > "$dir/output.txt" 2> "$dir/stderr.txt"
+  ' mitgcm-rank "$1"
 }
 
 # build_and_run SRC RANKS — run in-tree, with MPI overrides ahead of the
@@ -180,8 +199,7 @@ build_and_run() {
     fi
     ulimit -s unlimited 2>/dev/null
     if [ "$RUNMODE" = mpi ]; then
-      # dome uses twelve processes on an eight-core allocation.
-      mpirun --oversubscribe -np "$ranks" ../build/mitgcmuv
+      launch_mpi "$ranks"
     else
       ../build/mitgcmuv
     fi > output.txt 2> stderr.txt
@@ -189,7 +207,15 @@ build_and_run() {
     if [ "$rc" -ne 0 ]; then echo "oracle: $RUNMODE exit $rc" >&2; exit 1; fi
     for ((rank=0; rank<ranks; rank++)); do
       name=output.txt
-      if [ "$RUNMODE" = mpi ]; then printf -v name 'STDOUT.%04d' "$rank"; fi
+      if [ "$RUNMODE" = mpi ]; then
+        for f in mpi-streams/"$rank"/{output,stderr}.txt; do
+          if [ -L mpi-streams ] || [ -L "mpi-streams/$rank" ] || [ -L "$f" ] || [ ! -f "$f" ]; then
+            echo "oracle: invalid MPI capture $f" >&2
+            exit 1
+          fi
+        done
+        printf -v name 'STDOUT.%04d' "$rank"
+      fi
       if [ ! -f "$name" ] || [ -L "$name" ] || ! grep -Fq 'PROGRAM MAIN: Execution ended Normally' "$name"; then
         echo "oracle: no normal end in $name" >&2
         exit 1

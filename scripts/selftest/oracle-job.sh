@@ -74,6 +74,23 @@ STUB
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
 [ "$(cat data.exch2)" = "${JOB_INPUT:-single}" ] || exit 20
+if [ "${JOB_INPUT:-}" = mpi ]; then
+  echo "worker $JOB_RANK"
+  case "$JOB_RANK" in
+    1)
+      if [ -f altered_stdout ]; then echo extra; fi
+      echo "warning A" >&2
+      if [ ! -f dropped ] && [ ! -f reassigned ]; then echo "warning B" >&2; fi
+      if [ -f duplicated ]; then echo "warning B" >&2; fi ;;
+    2)
+      if [ -f reassigned ]; then echo "warning B" >&2; fi
+      if [ -f reordered ]; then echo "warning D" >&2; fi
+      if [ -f altered ]; then echo "warning X" >&2; else echo "warning C" >&2; fi
+      if [ ! -f reordered ]; then echo "warning D" >&2; fi ;;
+  esac
+  [ "$JOB_RANK" = 0 ] || exit 0
+  exec > STDOUT.0000 2> STDERR.0000
+fi
 echo "ran in ${PWD##*/}" # checkout paths differ between jobs
 echo "%MON eta_max = $(cat data)"
 [ ! -f prepared.log ] || echo "%MON prepared = $(cat prepared.log)"
