@@ -159,8 +159,9 @@ Max 10 entries, dated, pruned at milestones. An undated note is unverifiable —
 ## Conventions
 
 ### Code conventions
-
-- C++ file, identifier and test naming is undecided until the first C++ lands; decide it once in the migration plan, then record it here.
+- Put C++ code in `cxx/src` and unit tests in `cxx/test`. Use snake_case filenames with `.cpp` or `.hpp`. Keep the Fortran stem when porting (`print.F` becomes `print.cpp`). Mirror the source path in `cxx/test` with `<name>_test.cpp`.
+- Use PascalCase for C++ types and snake_case for functions and variables. Export functions to Fortran with `extern "C"` and a lowercase name ending in an underscore.
+- Put Fortran glue in `cxx/fortran`. The layout rule covers `.F` and `.F90` (case-insensitive) and all `.h` headers. Glue files follow Fortran routine names and need no snake_case conversion.
 - Debt markers: `FIXME` blocks the next milestone, `TODO` is fixed as soon as resources allow, `XXX` is someday-maybe.
 - Every non-default configuration value (a rule switched off, a tolerance, a timeout, an exclusion) carries an inline comment naming its motivating failure mode.
 - An empty catch names what it swallows and why nothing else can reach it.
@@ -279,12 +280,13 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 
 | Rule / Convention | Where it lives | Where it's checked | Level |
 |-------------------|----------------|---------------------|-------|
-| Forbidden naming, scratchpad dirs | `constraints.yaml` (code_canonicality), `.git-hooks/check-naming.sh` | pre-commit, `make naming`, CI | block |
+| C++ filenames, C++ and Fortran layout, forbidden suffixes and scratchpad dirs | `constraints.yaml` (`stack`, `code_canonicality`), `.git-hooks/check-naming.sh` | pre-commit, `make naming`, CI | block |
 | File size, 800 lines | `constraints.yaml` (size_limits), `scripts/guards/check-size.sh` | pre-commit, `make size`, CI | block |
 | Complexity, CCN 15 | `constraints.yaml` (size_limits), `scripts/guards/check-complexity.sh` | `make complexity`, CI | block |
 | Duplicate code, 3% | `constraints.yaml` (anti_drift), `scripts/guards/check-duplicates.sh` | `make duplicate-code`, CI | block |
 | Dead code | `scripts/guards/check-dead-code.sh` | pre-commit, `make dead-code`, CI | block |
 | Static analysis | `scripts/guards/check-static.sh` | `make static`, CI | block |
+| Zero clang-tidy warnings, including C++ identifier naming | `.clang-tidy`, `stack.tools.clang_tidy`, `scripts/guards/check-tidy.sh` | `make tidy`, CI | block |
 | Formatter | `.clang-format`, `scripts/guards/check-format.sh` | `make fmt-check`, CI | block |
 | Test pairing by relative path. Each source `.cpp` needs a test. Each test directory `.cpp` must be a `*_test.cpp` for a `.cpp` or `.hpp` | `scripts/guards/check-test-pairing.sh` | pre-commit, `make test-pairing`, `make check`, CI | block |
 | All C++ tests must pass. Sources in `cxx/src`, even headers alone, require at least one test | `scripts/guards/run-tests.sh` | `make test`, CI | block |
@@ -303,16 +305,14 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | Upstream isolation | local git config set by `make setup` | not in CI | review-only |
 | Third-party dependencies | `constraints.yaml` (dependencies) | owner's approval | review-only |
 
-`constraints.yaml` is the machine-readable source of every threshold and pattern above; change it first. A rule with no entry here is a wish, not a rule.
-
-Deferred gates and triggers in `constraints.yaml` `strictness_profile.downgrades` include clang-tidy and CodeQL (first C++ build target), release automation (clean cutover) and compare as a CI block (self-hosted runner on the cluster).
+`constraints.yaml` defines every threshold and pattern above. Change it first and record each rule here. Pending gates in `strictness_profile.downgrades` include CodeQL (first C++ build target), release automation (clean cutover) and `make compare` as a required CI check (self-hosted cluster runner).
 
 ### Known blind spots (handed to review)
-
 - Compare covers only the experiments run, single process or MPI without threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
-- C++ gates select files by extension (`stack.cxx_source_extensions`); a C++ file with another extension is seen only by the size guard.
+- C++ analysis and formatting select files by `stack.cxx_source_extensions`. Unlisted extensions escape these checks. All `.h` files count as Fortran headers. With no `.cpp` under `cxx/`, clang-tidy reports 0 files even if headers exist.
+- For `.F` files in `cxx/fortran`, the naming guard checks only names and locations. The only code quality check on their contents is the size guard, which counts lines in every file under `cxx/`.
 - Hooks and the upstream push block are local git config: a clone that never ran `make setup` has neither. CI repeats the guards, not the push block. The private-name guard has no names in CI, so it works on the local machine only; it reads files, not commit messages or PR text.
 - Coverage counts only lines gcovr reports in the measured build. Not reported: unused inline functions and templates, code an `#ifdef` switches off, functions named `__…`, and under GCC the body of an OpenMP `parallel` or `task`: keep it to one call. Compilers differ; CI (Linux, OpenMP on) decides.
 - Diff-size guard: the `diff-limit-exempt` label skips it; the justification is checked by the reviewer.

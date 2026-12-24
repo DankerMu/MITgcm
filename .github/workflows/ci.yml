@@ -48,6 +48,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Static guards
         run: make check
+      - name: clang-tidy
+        run: make tidy
       - name: Unit tests
         # Exercise OpenMP branches in the ordinary build as well as under coverage.
         env:
