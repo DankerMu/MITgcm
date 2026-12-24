@@ -292,6 +292,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | All C++ tests must pass. Sources in `cxx/src`, even headers alone, require at least one test | `scripts/guards/run-tests.sh` | `make test`, CI | block |
 | Coverage, 80% per file | `constraints.yaml` (testing), `scripts/guards/check-coverage.sh` | `make coverage`, CI | block |
 | Frozen oracle paths | `constraints.yaml` (refactor_contract), `scripts/guards/check-frozen.sh` | pre-commit, `make frozen`, CI | block |
+| Only `.F` and `.h` glue, each shadowed origin in the port set | `code_canonicality.glue_shadow`, `make census-names`, `scripts/guards/check-glue-shadow.sh` | pre-commit, `make glue-shadow`, `make check`, CI | block |
 | Legacy size baseline | `constraints.yaml` (baseline), `scripts/guards/check-baseline.sh` | `make baseline`, CI | block |
 | Conventional commits | `.git-hooks/commit-msg` | commit-msg hook | block |
 | Secrets in commits | gitleaks, pinned in `.github/workflows/ci.yml` | pre-commit, `make secrets`, CI | block |
@@ -310,9 +311,8 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 ### Known blind spots (handed to review)
 - Compare covers only the experiments run, single process or MPI without threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
-- Frozen-path guard: proves the Fortran files are unchanged, not that C++ calls them correctly.
+- The frozen-path guard checks the original trees. Size counts lines in every `cxx/` file. For `.F` files under `cxx/fortran`, naming checks names and locations, and glue-shadow checks every same-named source and template origin. Glue bodies and correct C++ calls still need review.
 - C++ analysis and formatting select files by `stack.cxx_source_extensions`. Unlisted extensions escape these checks. All `.h` files count as Fortran headers. With no `.cpp` under `cxx/`, clang-tidy reports 0 files even if headers exist.
-- For `.F` files in `cxx/fortran`, the naming guard checks only names and locations. The only code quality check on their contents is the size guard, which counts lines in every file under `cxx/`.
 - Hooks and the upstream push block are local git config: a clone that never ran `make setup` has neither. CI repeats the guards, not the push block. The private-name guard has no names in CI, so it works on the local machine only; it reads files, not commit messages or PR text.
 - Coverage counts only lines gcovr reports in the measured build. Not reported: unused inline functions and templates, code an `#ifdef` switches off, functions named `__…`, and under GCC the body of an OpenMP `parallel` or `task`: keep it to one call. Compilers differ; CI (Linux, OpenMP on) decides.
 - Diff-size guard: the `diff-limit-exempt` label skips it; the justification is checked by the reviewer.

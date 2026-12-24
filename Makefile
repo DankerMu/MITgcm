@@ -19,9 +19,9 @@ PIN = $(shell python3 $(GUARDS)/constraint.py refactor_contract.oracle.pin)
 GITLEAKS := gitleaks git --no-banner --no-color --redact
 
 .PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
-	private-names-staged frozen baseline \
+	private-names-staged frozen glue-shadow glue-shadow-staged baseline \
 	size complexity duplicate-code dead-code static tidy fmt fmt-check secrets secrets-staged \
-	test test-pairing coverage test-guardrails oracle-ref compare compare-result census
+	test test-pairing coverage test-guardrails oracle-ref compare compare-result census census-names
 
 # ── Setup ──────────────────────────────────────────────────────
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
@@ -40,11 +40,11 @@ setup:
 	@echo "setup: done."
 
 # ── Static guards (local and CI) ───────────────────────────────
-check: naming private-names frozen baseline lint anti-drift static fmt-check secrets test-pairing
+check: naming private-names frozen glue-shadow baseline lint anti-drift static fmt-check secrets test-pairing
 	@echo "check: all static guards passed."
 
 # Fast subset run by .git-hooks/pre-commit.
-precommit: naming-staged private-names-staged frozen size dead-code secrets-staged test-pairing
+precommit: naming-staged private-names-staged frozen glue-shadow-staged size dead-code secrets-staged test-pairing
 
 lint: size complexity
 
@@ -64,6 +64,12 @@ private-names-staged:
 
 frozen:
 	@bash $(GUARDS)/check-frozen.sh
+
+glue-shadow:
+	@bash $(GUARDS)/check-glue-shadow.sh
+
+glue-shadow-staged:
+	@bash $(GUARDS)/check-glue-shadow.sh --staged
 
 baseline:
 	@bash $(GUARDS)/check-baseline.sh
@@ -133,3 +139,7 @@ compare-result:
 # The source census behind migration/FEASIBILITY.md: every count it cites.
 census:
 	@python3 migration/census.py
+
+# TSV: filename, originating path, port-set membership (1 = allowed).
+census-names:
+	@uv run --offline --no-project -- python migration/census.py --names

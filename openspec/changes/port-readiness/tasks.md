@@ -202,9 +202,9 @@ Minimal mergeable slice: atomic - 选择构建方式和符号检查分开合并�
 
 ## 19. 守卫：Fortran 胶水的覆盖范围
 
-- [ ] 19.1 `migration/census.py` 增加一种输出方式：每行一个“文件名、来源路径、是否在移植清单里”，覆盖 `model/`、`eesupp/`、`pkg/` 下每个受版本控制的源文件和头文件，以及 `eesupp/src`、`pkg/exch2`、`pkg/mnc`、`pkg/regrid` 的每个模板展开出的每个名字；补上 `pkg/mnc` 与 `pkg/regrid` 的展开规则。验证：两次运行的输出相同；标为在移植清单里的来源路径去重后是 82 个，与 `make census` 报告的待移植文件数相同；`exch_xy_rl.F` 的来源是 `eesupp/src/exch_xy_rx.template` 且不在清单里；`exch_s3d_rl.F` 在清单里；`MNC_CW_READWRITE_RL.F` 与 `regrid_scalar_out_RL.F` 各有一行；四个目录的每个模板都至少展开出一个名字
-- [ ] 19.2 新守卫 `scripts/guards/check-glue-shadow.sh`，接入提交钩子和 `make check`：`cxx/fortran` 下只允许 `.F` 与 `.h` 文件；与受保护的名字相同的文件，这个名字的每个来源都必须在移植清单里；报错指出胶水文件和它会覆盖的来源。验证：夹具用例“覆盖内核源文件被拒并指出两个文件”“`cxx/fortran/exch_xy_rl.F` 被拒并指出 `exch_xy_rx.template`”“`cxx/fortran/MNC_CW_READWRITE_RL.F` 被拒”“同名头文件 `EEPARAMS.h` 被拒”“`cxx/fortran/packages.conf` 被拒”“覆盖移植清单里的 `main.F` 通过”“移植清单内模板生成的 `exch_s3d_rl.F` 通过”“新名字的文件通过”通过
-- [ ] 19.3 `AGENTS.md` 的 Enforcement Index 增加这条守卫，已知盲区里“冻结路径守卫只证明 Fortran 文件没变”一条随之更新，已有“`cxx/fortran` 下的 `.F` 文件”一条时（任务 16.3 写入）补上胶水覆盖守卫；`constraints.yaml` 记录该守卫。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
+- [x] 19.1 `migration/census.py` 增加一种输出方式：每行一个“文件名、来源路径、是否在移植清单里”，覆盖 `model/`、`eesupp/`、`pkg/` 下每个受版本控制的源文件和头文件，以及 `eesupp/src`、`pkg/exch2`、`pkg/mnc`、`pkg/regrid` 的每个模板展开出的每个名字；补上 `pkg/mnc` 与 `pkg/regrid` 的展开规则。验证：两次运行的输出相同；标为在移植清单里的来源路径去重后是 82 个，与 `make census` 报告的待移植文件数相同；`exch_xy_rl.F` 的来源是 `eesupp/src/exch_xy_rx.template` 且不在清单里；`exch_s3d_rl.F` 在清单里；`MNC_CW_READWRITE_RL.F` 与 `regrid_scalar_out_RL.F` 各有一行；四个目录的每个模板都至少展开出一个名字
+- [x] 19.2 新守卫 `scripts/guards/check-glue-shadow.sh`，接入提交钩子和 `make check`：`cxx/fortran` 下只允许 `.F` 与 `.h` 文件；与受保护的名字相同的文件，这个名字的每个来源都必须在移植清单里；报错指出胶水文件和它会覆盖的来源。验证：夹具用例“覆盖内核源文件被拒并指出两个文件”“`cxx/fortran/exch_xy_rl.F` 被拒并指出 `exch_xy_rx.template`”“`cxx/fortran/MNC_CW_READWRITE_RL.F` 被拒”“同名头文件 `EEPARAMS.h` 被拒”“`cxx/fortran/packages.conf` 被拒”“覆盖移植清单里的 `main.F` 通过”“移植清单内模板生成的 `exch_s3d_rl.F` 通过”“新名字的文件通过”通过
+- [x] 19.3 `AGENTS.md` 的 Enforcement Index 增加这条守卫，已知盲区里“冻结路径守卫只证明 Fortran 文件没变”一条随之更新，已有“`cxx/fortran` 下的 `.F` 文件”一条时（任务 16.3 写入）补上胶水覆盖守卫；`constraints.yaml` 记录该守卫。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
 Suggested fixture level: compact - 新增一条独立守卫，不改变既有命令的行为
 Minimal mergeable slice: atomic - 守卫是这张名字表的唯一使用者；先合并输出会留下一个没有调用者的选项
