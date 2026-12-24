@@ -53,7 +53,17 @@ dev_entry:
 stack:
   cxx_root: "cxx"
   cxx_standard: "c++17"
-  cxx_source_extensions: [cpp, cc, cxx, hpp, hh, h, ipp, inl]
+  # Detect noncanonical C++ extensions too. Fixed-form .h files belong to
+  # Fortran and must never be passed to clang-format or the C++ analyzers.
+  cxx_source_extensions: [cpp, cc, cxx, hpp, hh, ipp, inl]
+  source_layout:
+    cxx_source_dir: src
+    cxx_test_dir: test
+    cxx_extensions: [cpp, hpp]
+    cxx_stem_pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+    fortran_dir: fortran
+    fortran_sources: [F, F90]  # genmake2 also accepts their lowercase forms.
+    fortran_headers: [h]
   tools:
     # Pinned so a guard verdict does not change when a tool releases.
     lizard: "1.26.2"
