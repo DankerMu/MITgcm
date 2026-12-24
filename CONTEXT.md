@@ -26,7 +26,7 @@ Canonical terms and their prohibited aliases live in `openspec/glossary.md`. Rea
 
 ## Core Invariants
 
-- For every experiment in scope, the candidate build reproduces the reference output: `%MON` monitor lines as exact text, and every `.data`/`.meta` state and pickup file byte for byte.
+- For every experiment in scope, candidate and reference run trees have the same regular files by relative path, excluding `.gitignore` and `prepare_run.log`. Skip symlinks. Compare each file byte for byte by default, using exact `%MON` lines for the root `output.txt`.
 - The reference output comes from the oracle pin, built and run on the same cluster node class and in the same job as the candidate. `verification/*/results/output.txt` is not the standard answer.
 - Kernel numerics do not change. Fortran under `model/`, `eesupp/`, `pkg/` and everything under `verification/` stays byte-identical to the oracle pin, except allowlisted interop glue.
 - The model is never built or run on the local machine, and a verdict is always bound to a commit.
@@ -43,7 +43,7 @@ Canonical terms and their prohibited aliases live in `openspec/glossary.md`. Rea
 | Runtime input files (`data`, `data.pkg`, `eedata`, package namelists, binary inputs) | `verification/<experiment>/input/` | read unchanged by the hybrid build | `make compare` |
 | Compile-time configuration (`SIZE.h`, CPP option headers, `packages.conf`) | `verification/<experiment>/code/` | honored unchanged | `make compare` |
 | STDOUT monitor statistics (`%MON` lines) | reference output | exact text | `make compare` |
-| State and pickup files (`.data`/`.meta`) | reference output | byte-identical | `make compare` |
+| Regular files throughout the run tree | reference output | byte-identical by default, with the exceptions in Core Invariants | `make compare` |
 | `tools/genmake2`, optfiles, `verification/testreport` | upstream | keep working for pure-Fortran and adjoint builds | review-only: no command covers them yet |
 
 ## Forbidden Logic & Irreversible Operations

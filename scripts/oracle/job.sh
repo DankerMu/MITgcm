@@ -197,20 +197,25 @@ fi
 checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
 build_and_run "$work/cand" || { verdict FAIL "the candidate build or run failed"; exit 1; }
 
-files=unknown # only a successful comparison reports how many files it compared
-summary=$(python3 "$JOBDIR/compare-runs.py" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
+files=unknown # until the comparator reports how many files it compared
+summary=$(python3 "$JOBDIR/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
 rc=$?
 printf '%s\n' "$summary"
 # The status alone proves nothing: python3 exits 0 on an empty file and 1 on a
 # crash. Both texts are printed by compare-runs.py; change them there and here.
 last=$(printf '%s' "$summary" | tail -1)
-identical='^compare: [0-9]+ monitor lines and ([0-9]+) state files identical[.]$'
+identical='^compare: [0-9]+ monitor lines and ([0-9]+) files identical[.]$'
 differs='^compare: candidate does not reproduce the reference'
 if [ "$rc" -eq 0 ] && [[ $last =~ $identical ]]; then
   files=${BASH_REMATCH[1]}
   verdict PASS "$EXP: candidate $CAND reproduces pin $PIN — $last"
   exit 0
 elif [ "$rc" -eq 1 ] && printf '%s\n' "$summary" | grep -q "$differs"; then
+  # A comparator that stopped after the headline may not have reported the count.
+  count="$differs"' \([0-9]+ differences\): ([0-9]+) files compared$'
+  while IFS= read -r line; do
+    if [[ $line =~ $count ]]; then files=${BASH_REMATCH[1]}; break; fi
+  done <<< "$summary"
   verdict FAIL "$EXP: candidate $CAND differs from pin $PIN"
   exit 1
 fi

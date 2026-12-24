@@ -69,7 +69,7 @@ esac
 STUB
 # The fake model reads its inputs by name in the run directory, as the real one
 # does, so it also depends on job.sh linking them there. The files crash,
-# unknown_output and prepared.log switch on one behaviour each, and so do
+# pipe_output and prepared.log switch on one behaviour each, and so do
 # subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
@@ -78,8 +78,8 @@ echo "%MON eta_max = $(cat data)"
 [ ! -f prepared.log ] || echo "%MON prepared = $(cat prepared.log)"
 cat data > Eta.0000000010.data
 echo " nDims = [   2 ];" > Eta.0000000010.meta
-[ ! -f unknown_output ] || echo "netcdf" > diag.nc
-[ ! -f subdirectory ] || mkdir empty
+[ ! -f pipe_output ] || mkfifo pipe
+[ ! -f subdirectory ] || { mkdir nested && echo output > nested/value; }
 [ ! -f unreadable ] || { touch locked.log && chmod 000 locked.log; }
 if [ -f crash ]; then
   echo "fixture crash" >&2
@@ -147,8 +147,8 @@ candidate_job broken code/broken.F "      BROKEN"
 job_broken=$job_sha
 candidate_job crash input/crash "yes"
 job_crash=$job_sha
-candidate_job unknown input/unknown_output "yes"
-job_unknown=$job_sha
+candidate_job pipe input/pipe_output "yes"
+job_pipe=$job_sha
 candidate_job prepare input/prepare_run '#!/bin/sh' 'echo 7 > prepared.log'
 job_prepare=$job_sha
 candidate_job subdirectory input/subdirectory "yes"
@@ -312,7 +312,7 @@ expect_job "L4 first fingerprint again, reused" 0 ready "$job_ready" "" "$job_ca
 # ── Candidates ─────────────────────────────────────────────────
 fresh_job compare
 expect_job "J4 candidate reproduces the pin" 0 PASS \
-  "candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 2 state files identical." \
+  "candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 4 files identical." \
   "ref cand" "$job_built
 oracle: removed the checkouts of this job" run_job compare "$job_same"
 job_kept="$job_out/verdict"
@@ -327,7 +327,7 @@ expect_job "J10 same candidate once more, only the candidate rebuilt" 0 PASS "re
   "$job_cached" run_job compare "$job_same"
 expect_job "J5 candidate with another output" 1 FAIL "candidate $job_different differs from pin $job_pin" cand \
   "monitor line 1 differs: expected \"%MON eta_max = 1.25\", got \"%MON eta_max = 1.26\"
-Eta.0000000010.data  state file differs byte-for-byte" run_job compare "$job_different"
+Eta.0000000010.data  file differs byte-for-byte" run_job compare "$job_different"
 expect_accept "job: J13 verdict of the previous candidate kept" grep -qx PASS "$job_kept"
 # The comparator reaches no conclusion, whatever its exit status. C2 is the real one
 # cut off inside its own headline, which python3 then echoes, indented. C5 does
@@ -337,42 +337,44 @@ job_headline="compare: candidate does not reproduce the reference"
 expect_job "C1 empty comparator" 2 ERROR "$job_undecided" cand "" stand_in_job ""
 expect_job "C2 comparator cut off in its headline" 2 ERROR "$job_undecided" cand "SyntaxError
 $job_headline" stand_in_job "$(sed "/$job_headline/q" "$job_comparator" | sed '$s/reference (.*/reference (/')"
-job_text="compare: 1 monitor lines and 2 of 3 state files identical."
+job_text="compare: 1 monitor lines and 2 of 3 files identical."
 expect_job "C3 exit 0 without a conclusion" 2 ERROR "$job_undecided" cand "$job_text" stand_in_job "print('$job_text')"
 expect_job "C4 exit 1 without a conclusion" 2 ERROR "$job_undecided" cand "stand-in: stopped" \
   stand_in_job "raise SystemExit('stand-in: stopped')"
-expect_job "C5 crash after the conclusion" 1 FAIL "candidate $job_same differs from pin $job_pin" cand "RuntimeError" \
+expect_job "C5 crash after the conclusion" 1 FAIL "files=unknown — exp1: candidate $job_same differs from pin $job_pin" cand "RuntimeError" \
   stand_in_job "print('stand-in: a warning\n$job_headline (1 differences):', flush=True); raise RuntimeError"
 # Each of these misses one condition of the verdict: the exit status for a real text
 # (C6, C7), the last line (C8), the monitor line count (C9).
-job_text="compare: 1 monitor lines and 2 state files identical."
+job_text="compare: 1 monitor lines and 2 files identical."
 expect_job "C6 identical, but exit 1" 2 ERROR "$job_undecided" cand "$job_text" \
   stand_in_job "print('$job_text'); raise SystemExit(1)"
 expect_job "C7 differences, but exit 0" 2 ERROR "$job_undecided" cand "$job_headline (1 differences):" \
   stand_in_job "print('$job_headline (1 differences):')"
 expect_job "C8 identical, but not in the last line" 2 ERROR "$job_undecided" cand "$job_text
 stand-in: one more line" stand_in_job "print('$job_text\nstand-in: one more line')"
-job_text="compare: no monitor lines and 2 state files identical."
+job_text="compare: no monitor lines and 2 files identical."
 expect_job "C9 identical without a monitor line count" 2 ERROR "$job_undecided" cand "$job_text" \
   stand_in_job "print('$job_text')"
 # Exit 0, but the only line misses one part of the "identical" sentence's pattern.
 inexact_job() {
   expect_job "$1" 2 ERROR "$job_undecided" cand "$2" stand_in_job "print('$2')"
 }
-inexact_job "C10 identical, after other text" "x compare: 1 monitor lines and 2 state files identical."
-inexact_job "C11 identical, before other text" "compare: 1 monitor lines and 2 state files identical. x"
-inexact_job "C12 identical, no full stop" "compare: 1 monitor lines and 2 state files identical!"
-inexact_job "C13 identical, monitor line count empty" "compare:  monitor lines and 2 state files identical."
-inexact_job "C14 identical, state file count empty" "compare: 1 monitor lines and  state files identical."
+inexact_job "C10 identical, after other text" "x compare: 1 monitor lines and 2 files identical."
+inexact_job "C11 identical, before other text" "compare: 1 monitor lines and 2 files identical. x"
+inexact_job "C12 identical, no full stop" "compare: 1 monitor lines and 2 files identical!"
+inexact_job "C13 identical, monitor line count empty" "compare:  monitor lines and 2 files identical."
+inexact_job "C14 identical, file count empty" "compare: 1 monitor lines and  files identical."
 # A warning may precede the last line. Neither conclusion is valid on exit 2.
-job_text="compare: 12 monitor lines and 34 state files identical."
+job_text="compare: 12 monitor lines and 34 files identical."
 expect_job "C15 identical on the last line after a warning" 0 PASS \
-  "candidate $job_same reproduces pin $job_pin — $job_text" cand "stand-in: a warning
+  "files=34 — exp1: candidate $job_same reproduces pin $job_pin — $job_text" cand "stand-in: a warning
 $job_text" stand_in_job "print('stand-in: a warning\n$job_text')"
 expect_job "C16 differences, but exit 2" 2 ERROR "$job_undecided" cand "$job_headline (1 differences):" \
   stand_in_job "print('$job_headline (1 differences):'); raise SystemExit(2)"
 expect_job "C17 identical, but exit 2" 2 ERROR "$job_undecided" cand "$job_text" \
   stand_in_job "print('$job_text'); raise SystemExit(2)"
+expect_job "C18 paired files counted independently of differences" 1 FAIL "files=12 — exp1:" cand "3 differences" \
+  stand_in_job "print('$job_headline (3 differences): 12 files compared'); raise SystemExit(1)"
 expect_job "J6 candidate does not build" 1 FAIL "the candidate build or run failed" cand \
   "build failed in
 stub make: broken.F does not compile" run_job compare "$job_broken"
@@ -382,10 +384,9 @@ fixture crash
 !build failed in" run_job compare "$job_crash"
 expect_job "J11 candidate without input/" 2 ERROR "could not check out the candidate $job_no_input" "" \
   "has no code/ and input/ directory at $job_no_input" run_job compare "$job_no_input"
-expect_job "J12 candidate with an unknown output file" 2 ERROR \
+expect_job "J12 candidate with a pipe" 2 ERROR \
   "exp1: the comparator could not compare the runs" cand \
-  "unrecognized output files
-diag.nc  matches neither" run_job compare "$job_unknown"
+  "not a regular file: pipe" run_job compare "$job_pipe"
 expect_job "J14 prepare_run changes the output" 1 FAIL "candidate $job_prepare differs from pin $job_pin" cand \
   "monitor line count: expected \"1\", got \"2\"" run_job compare "$job_prepare"
 job_missing=1234567890123456789012345678901234567890
@@ -411,8 +412,8 @@ expect_job "L15 reference output cannot be copied" 2 unavailable "could not copy
   submit_job "$job_dir" exp1 "$job_unreadable" "$job_unreadable" fixture_a 2 ref ""
 expect_accept "job: L15 no entry" test -z "$(find "$job_dir/cache" -name single)"
 fresh_job subdirectory
-expect_job "L16 subdirectory in the reference output" 2 ERROR "the comparator could not compare the runs" "ref cand" \
-  "unrecognized output files" submit_job "$job_dir" exp1 "$job_subdirectory" "$job_pin" fixture_a 2 compare ""
+expect_job "L16 subdirectory in the reference output" 1 FAIL "files=4 — exp1: candidate $job_pin differs from pin" "ref cand" \
+  "nested/value  file missing from the candidate run" submit_job "$job_dir" exp1 "$job_subdirectory" "$job_pin" fixture_a 2 compare ""
 fresh_job foreign
 job_foreign="${job_entry%/*}/.tmp.other"
 mkdir -p "$job_dir/$job_foreign" && echo "%MON eta_max = 9" > "$job_dir/$job_foreign/output.txt"
