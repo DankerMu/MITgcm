@@ -353,6 +353,10 @@ refactor_contract:
     # an existing path, added only with the owner's review.
     interop_allowlist: []
     smoke_experiment: "tutorial_barotropic_gyre"
+    # One verified release for the whole partition, including nodes without MPI.
+    # https://www.open-mpi.org/software/ompi/v4.1/ (tar.bz2)
+    openmpi_version: "4.1.8"
+    openmpi_sha256: "466f68e3132a1dc02710cc2011fafced8336d98359fa2dae4dddcfd5719f12a9"
     # Extra genmake2 options, the same for reference and candidate. Empty means
     # the optfile's optimized flags: the owner chose to verify the production
     # build. testreport's default would be "-ieee" (no optimization).

@@ -109,6 +109,9 @@ Minimal mergeable slice: atomic - 运行目录与链接顺序分开合并，会�
 Suggested fixture level: expanded - 新增一条构建与启动路径，涉及多进程和每个进程各自的输出文件
 Minimal mergeable slice: atomic - 构建选项、MPI 专用文件的替换、启动命令和结束判据同时到位，才有一次可比的 MPI 运行；少了结束判据，一个中途退出的进程会被放过
 
+- [x] 9.5 项目自带 MPI（#58，所有者在 #11 之后追加）。从校验过的固定版本源码在集群工作目录内准备共享的 Open MPI，参考与候选都使用它。验证首次安装、复用、并发、损坏或不完整、失败不回退，以及单进程与重读不触发部署。
+- [x] 9.6 在原先有和没有可用系统 MPI 的两种计算节点分别通过 MPI 冒烟对拍。在后者再验证 12 进程的 `dome` 和 `adjustment.cs-32x32x1`。逐项重读，记录工具链身份与结论。单进程冒烟仍通过。
+
 ## 10. 判定器：多线程运行方式
 
 - [ ] 10.1 `job.sh` 与 `compare-runs.py`：`RUNMODE=mth` 时以 `-omp` 构建，第一输入目录（主输入集是 `input`，备用输入集是它自己的目录）里的 `eedata.mth` 充当 `eedata`，线程数取其 `nTx*nTy`；实验的 `input/eedata.mth` 不存在，或第一输入目录里没有 `eedata.mth` 时结论 `ERROR`，备用输入集不取主输入集的（testreport 在多线程下先要求 `input/eedata.mth` 存在，再只运行自己有 `eedata.mth` 的备用输入集）；结束判据与单进程相同：可执行文件的退出状态为 0 且 `output.txt` 有正常结束消息；`compare-runs.py` 接受运行方式 `mth`，与单进程一样到 `output.txt` 里找 `%MON` 行。验证：夹具用例“线程数取自 `eedata.mth`”“备用输入集自己没有 `eedata.mth` 时不取主输入集的，得 `ERROR`”“主输入集没有 `eedata.mth` 时，它和自己有 `eedata.mth` 的备用输入集都得 `ERROR`”“可执行文件返回非零得 `FAIL`”“运行方式为 `mth` 时，参考的 `output.txt` 有 `%MON` 行，这一项检查通过”“运行方式为 `mth` 时，参考的 `output.txt` 没有 `%MON` 行得退出码 2”通过

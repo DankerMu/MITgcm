@@ -29,6 +29,7 @@ export JOB_COMPILER=13.3.0 JOB_CPU="Fixture CPU 1" JOB_BUILDS="$job_root/builds"
 export JOB_OPTIONS="$job_root/options" JOB_MEET="" JOB_TRIES=50
 cat > "$job_tools/make" <<'STUB'
 #!/bin/sh
+if [ -f mpi-fixture ]; then exec ./mpi-fixture "$@"; fi
 case "${0##*/} ${1:-}" in
   "gfortran --version") printf 'GNU Fortran (fixture) %s\nsecond line\n' "$JOB_COMPILER" ;;
   "lscpu ") printf 'Architecture:   fixture\nModel name:     %s\n' "$JOB_CPU" ;;
@@ -137,6 +138,13 @@ cat > "$job_source/tools/genmake2" <<'FAKE'
 options="$*"
 case " $options " in
   *" -mpi "*)
+    [ "$MPI_INC_DIR" = "$MPI_HOME/include" ] && [ "${LD_LIBRARY_PATH%%:*}" = "$MPI_HOME/lib" ] || exit 1
+    [ "$CC $FC $F90C" = "$MPI_HOME/bin/mpicc $MPI_HOME/bin/mpif77 $MPI_HOME/bin/mpif90" ] || exit 1
+    [ "$(command -v mpirun)" = "$MPI_HOME/bin/mpirun" ] || exit 1
+    if [ -n "${JOB_OVERRIDES:-}" ]; then
+      [ "$SLURM_JOB_NAME" = fixture ] || exit 1
+      if env | grep -Eq '^(OMPI_|OPAL_).*=[[:alnum:]]*override$'; then exit 1; fi
+    fi
     mods=${1#-mods=}
     first=${mods%% *}
     [ "$1" = "-mods=$first ../code" ] || exit 1
@@ -144,7 +152,8 @@ case " $options " in
       [ -L "$first/$header" ] && cmp "$first/$header" "../code/${header}_mpi" || exit 1
     done
     touch mpi-build ;;
-  *) [ "$1" = -mods=../code ] && [ "$(cat ../code/CPP_EEOPTIONS.h)" = regular ] || exit 1 ;;
+  *) [ "$1" = -mods=../code ] && [ "$(cat ../code/CPP_EEOPTIONS.h)" = regular ] || exit 1
+    [ -z "${JOB_OVERRIDES:-}" ] || [ "$OMPI_MPIFC" = override ] || exit 1 ;;
 esac
 shift 2
 for option in "$@"; do
@@ -218,6 +227,12 @@ prepare_job() {
     job_record=preparation
   fi
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
+  if [ "$job_runmode" = mpi ]; then
+    mkdir -p "$1/openmpi"
+    cp "$fx/scripts/oracle/openmpi.py" "$job_out/"
+    cp "$mpi_tar" "$job_out/source" && mv -f "$job_out/source" "$1/openmpi/$mpi_digest.tar.bz2" || return 125
+    echo "$mpi_version $mpi_digest" > "$job_out/openmpi.pin"
+  fi
   rm -f "$job_out/$job_record"
 }
 
