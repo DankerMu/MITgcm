@@ -164,8 +164,8 @@ Minimal mergeable slice: 任务 14.1 的测试入口先合并。它不依赖守�
 
 ## 15. C++ 质量门槛：覆盖率
 
-- [ ] 15.1 `constraints.yaml` 的 `stack.tools.gcovr` 固定 gcovr 的版本，并记录 80% 的门槛；`make coverage` 带覆盖率编译单元测试，用 gcovr 按 `cxx/src` 的每个文件判定；没有被编译到的源文件按 0% 计；`cxx/src` 没有 C++ 源文件时报告 0 个文件并以成功结束。验证：夹具用例“某文件 79% 被拒并指出文件和数值”“全部达标通过”“没被任何测试编译的源文件被拒”“没有 C++ 源文件时报告 0 个文件并通过”通过
-- [ ] 15.2 CI 运行 `make coverage`（Linux、开启 OpenMP）并接入 `All checks passed`；`constraints.yaml` 删除 `coverage_gate` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件（这时 `cxx/src` 里还没有源文件）
+- [x] 15.1 `constraints.yaml` 的 `stack.tools.gcovr` 固定 gcovr 的版本，并记录 80% 的门槛；`make coverage` 带覆盖率编译单元测试，用 gcovr 按 `cxx/src` 的每个文件判定；没有被编译到的源文件按 0% 计；`cxx/src` 没有 C++ 源文件时报告 0 个文件并以成功结束。验证：夹具用例“某文件 79% 被拒并指出文件和数值”“全部达标通过”“没被任何测试编译的源文件被拒”“没有 C++ 源文件时报告 0 个文件并通过”通过
+- [x] 15.2 CI 运行 `make coverage`（Linux、开启 OpenMP）并接入 `All checks passed`；`constraints.yaml` 删除 `coverage_gate` 延期项；`AGENTS.md` 的 Enforcement Index 同步。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；该 PR 的 CI 全绿，日志显示这一步运行了并报告 0 个文件（这时 `cxx/src` 里还没有源文件）
 
 Suggested fixture level: compact - 新增独立的检查，不改变既有命令的行为
 Minimal mergeable slice: atomic - 检查脚本、夹具用例和 CI 接入合起来是一个小 PR；分开合并会留下一个不阻塞的门槛
