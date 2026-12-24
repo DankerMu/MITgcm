@@ -54,8 +54,11 @@ def install(prefix, archive, jobs):
                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
         run("tar", "-xjf", "-", "--strip-components=1", data=archive)
+        # Cray and generic XPMEM are independent probes. Headers on the build
+        # node do not guarantee a working kernel module on any execution node.
         run("./configure", "--prefix=" + str(prefix), "--with-pmix=internal",
             "--with-libevent=internal", "--with-hwloc=internal", "--enable-mpi-fortran=usempi",
+            "--without-cray-xpmem", "--without-xpmem",
             "--without-verbs", "--without-ucx", "--without-ofi", "--disable-oshmem")
         run("make", "-j" + jobs)
         run("make", "install", "DESTDIR=" + scratch + "/stage")
@@ -114,7 +117,8 @@ if __name__ == "__main__":
     try:
         main()
     except subprocess.CalledProcessError as error:
-        print(f"{error.cmd[0]} failed (exit {error.returncode})")
+        stage = "make install" if error.cmd[:2] == ("make", "install") else error.cmd[0]
+        print(f"{stage} failed (exit {error.returncode})")
         sys.exit(2)
     except (ValueError, OSError, RuntimeError):
         # Exceptions include private paths. The caller can identify the stage.

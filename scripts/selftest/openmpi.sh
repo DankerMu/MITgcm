@@ -5,6 +5,13 @@ export MPI_FIXTURE="$job_root"
 cat > "$mpi_pkg/configure" <<'STUB'
 #!/bin/sh
 [ "$CC $FC" = "gcc gfortran" ] || exit 1
+for arg in "$@"; do
+  case "$arg" in
+    --without-cray-xpmem) no_cray=yes ;;
+    --without-xpmem) no_xpmem=yes ;;
+  esac
+done
+[ "$no_cray" = yes ] && [ "$no_xpmem" = yes ] || exit 23
 echo "${1#--prefix=}" > prefix
 echo building >> "$(dirname "${1#--prefix=}")/builds"
 [ ! -e reject ]
@@ -12,8 +19,9 @@ STUB
 cat > "$mpi_pkg/mpi-fixture" <<'STUB'
 #!/bin/sh
 case "$1" in
-  -j*) echo "$1" > jobs ;;
+  -j*) [ ! -e compile_error ] || exit 3; echo "$1" > jobs ;;
   install)
+    [ ! -e install_error ] || exit 4
     root="${2#DESTDIR=}$(cat prefix)"
     mkdir -p "$root/bin" "$root/lib" "$root/include"
     cp mpirun jobs "$root/bin/"

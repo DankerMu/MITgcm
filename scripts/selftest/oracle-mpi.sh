@@ -119,11 +119,17 @@ expect_accept "MPI distinct installs" test "$(wc -l < "$mpi_builds")" -eq 3
 mpi_digest=$mpi_saved
 echo corrupt > "$mpi_tar"
 expect_job "MPI bad transfer" 2 ERROR "Open MPI" "" "" run_job compare "$job_same"
-for mpi_error in reject missing; do
+for mpi_error in reject missing compile_error install_error; do
+  case "$mpi_error" in
+    reject) mpi_reason="./configure failed (exit 1)" ;;
+    compile_error) mpi_reason="make failed (exit 3)" ;;
+    install_error) mpi_reason="make install failed (exit 4)" ;;
+    missing) mpi_reason="Open MPI" ;;
+  esac
   touch "$mpi_pkg/$mpi_error"
   mpi_pack
-  expect_job "MPI $mpi_error compare" 2 ERROR "Open MPI" "" "" run_job compare "$job_same"
-  expect_job "MPI $mpi_error ref" 2 unavailable "Open MPI" "" "" run_job ref "$job_pin"
+  expect_job "MPI $mpi_error compare" 2 ERROR "$mpi_reason" "" "" run_job compare "$job_same"
+  expect_job "MPI $mpi_error ref" 2 unavailable "$mpi_reason" "" "" run_job ref "$job_pin"
   rm "$mpi_pkg/$mpi_error"
 done
 mv "$mpi_tar.saved" "$mpi_tar"
