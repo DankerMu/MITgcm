@@ -63,6 +63,77 @@ jobs:
       - name: Guard self-test
         run: make test-guardrails
 
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    # Stop a stalled extraction or query before it holds the required check indefinitely.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # Unit tests execute PR code and need no Git credentials.
+      # An empty C++ tree is valid. Initializing CodeQL then would fail at extraction.
+      - name: Count C++ translation units
+        id: units
+        shell: bash  # Enable pipefail so an unreadable index cannot look like zero files.
+        run: |
+          source scripts/guards/lib.sh
+          root=$(constraint stack.cxx_root)
+          test -n "$root"
+          count=$(cxx_files "$root/*.cpp" -z | tr -cd '\0' | wc -c)
+          echo "codeql: $((count)) files under $root/ ending in .cpp"
+          printf 'root=%s\ncount=%d\n' "$root" "$count" >> "$GITHUB_OUTPUT"
+      - name: Initialize CodeQL
+        if: steps.units.outputs.count != '0'
+        uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp  # Other languages in the fork are outside the C++ gate.
+          source-root: ${{ steps.units.outputs.root }}  # Keep the upstream trees outside the source root.
+          build-mode: manual  # Autobuild could compile upstream C or try to build the model.
+          queries: security-and-quality  # Include correctness diagnostics alongside security checks.
+      - name: Build and run C++ unit tests
+        if: steps.units.outputs.count != '0'
+        env:
+          CXXFLAGS: -fopenmp  # Analyze the same OpenMP branches as the ordinary CI build.
+        run: make test
+      - name: Analyze C++ units
+        if: steps.units.outputs.count != '0'
+        uses: github/codeql-action/analyze@v4
+        with:
+          output: ${{ runner.temp }}/codeql-reports  # Isolate reports from files in the checkout.
+          upload: never  # Judge this build locally without write access to code scanning.
+          upload-database: false  # The database is private to this job.
+      # The analyze action can succeed with findings. Check every report and every run.
+      - name: Require zero CodeQL results
+        if: steps.units.outputs.count != '0'
+        shell: bash
+        run: |
+          shopt -s globstar nullglob dotglob
+          reports=("$RUNNER_TEMP"/codeql-reports/**/*.sarif)
+          if (( ${#reports[@]} == 0 )); then
+            echo "::error::CodeQL produced no SARIF report."
+            exit 1
+          fi
+          for report in "${reports[@]}"; do
+            count=$(jq -es '
+              def complete:
+                .tool.driver.name == "CodeQL" and (.results | type == "array") and
+                ((has("invocations") | not) or
+                 (.invocations | type == "array" and all(.[]; .executionSuccessful == true)));
+              if length == 1 and (.[0] |
+                .version == "2.1.0" and
+                (.runs | type == "array" and length > 0 and all(.[]; complete)))
+              then [.[0].runs[].results | length] | add
+              else error("Malformed or incomplete CodeQL SARIF report") end
+            ' "$report")
+            if (( count != 0 )); then
+              echo "::error::CodeQL found $count results."
+              jq -c '.runs[].results[] | {ruleId, message: .message.text, location: .locations[0].physicalLocation}' "$report"
+              exit 1
+            fi
+          done
+          echo "codeql: 0 results."
+
   # Outside the aggregator's needs: it only exists on pull_request events, so on
   # push builds it would always report skipped.
   diff-size-guard:
@@ -95,6 +166,7 @@ jobs:
     if: always()
     needs:
       - guards
+      - codeql
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

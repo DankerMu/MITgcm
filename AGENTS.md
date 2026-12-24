@@ -275,7 +275,6 @@ Report only commands actually run. Derive the change list from the oracle pin or
 - Delegation is trust-but-verify: the accepting role re-runs the gates itself. An environment-specific failure needs the command, exit code and platform difference.
 
 ## Enforcement Index
-
 Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-only` < `warn` < `block` < `gate`. Anything below `warn` is a human promise, not a machine check.
 
 | Rule / Convention | Where it lives | Where it's checked | Level |
@@ -287,6 +286,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | Dead code | `scripts/guards/check-dead-code.sh` | pre-commit, `make dead-code`, CI | block |
 | Static analysis | `scripts/guards/check-static.sh` | `make static`, CI | block |
 | Zero clang-tidy warnings, including C++ identifier naming | `.clang-tidy`, `stack.tools.clang_tidy`, `scripts/guards/check-tidy.sh` | `make tidy`, CI | block |
+| Zero CodeQL results for `cxx/`. With no `.cpp` the job reports 0 files | `.github/workflows/ci.yml` | CI, CodeQL traces `make test` and feeds `All checks passed` | block |
 | Formatter | `.clang-format`, `scripts/guards/check-format.sh` | `make fmt-check`, CI | block |
 | Test pairing by relative path. Each source `.cpp` needs a test. Each test directory `.cpp` must be a `*_test.cpp` for a `.cpp` or `.hpp` | `scripts/guards/check-test-pairing.sh` | pre-commit, `make test-pairing`, `make check`, CI | block |
 | All C++ tests must pass. Sources in `cxx/src`, even headers alone, require at least one test | `scripts/guards/run-tests.sh` | `make test`, CI | block |
@@ -305,7 +305,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 | Upstream isolation | local git config set by `make setup` | not in CI | review-only |
 | Third-party dependencies | `constraints.yaml` (dependencies) | owner's approval | review-only |
 
-`constraints.yaml` defines every threshold and pattern above. Change it first and record each rule here. Pending gates in `strictness_profile.downgrades` include CodeQL (first C++ build target), release automation (clean cutover) and `make compare` as a required CI check (self-hosted cluster runner).
+`constraints.yaml` defines every threshold and pattern above. Change it first and record each rule here. Pending gates in `strictness_profile.downgrades` include release automation (clean cutover) and `make compare` as a required CI check (self-hosted cluster runner).
 
 ### Known blind spots (handed to review)
 - Compare covers only the experiments run, single process or MPI without threads. It skips symlinks and counts the full stdout and stderr files, comparing every line except for timing and build identity values in matching fields. All `%MON` lines must match exactly.
