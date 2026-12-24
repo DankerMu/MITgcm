@@ -85,8 +85,8 @@ Run `make setup` once after clone: hooks on, push to upstream off, `gh` default 
 | Run all static guards / measure C++ line coverage / prove the guards work | `make check` / `make coverage` / `make test-guardrails` |
 | Format C++ / check format | `make fmt` / `make fmt-check` |
 | Size and complexity / duplicate and dead code | `make lint` / `make anti-drift` |
-| Build and run the reference on the cluster | `make oracle-ref` |
-| Compare a commit against the reference / re-read a stored verdict | `make compare` (optional `EXP=<experiment> REV=<commit>`) / `make compare-result` |
+| Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept optional `EXP=<experiment> INPUT=input RUNMODE=single`, defaulting to the smoke case) |
+| Compare a commit / read its stored verdict without submitting a job | `make compare` / `make compare-result` (both also accept `REV=<commit>`, default `HEAD`) |
 
 All commands route through the root `Makefile`. No dev server, type-check, unit-test or local build target exists; add one to the `Makefile` when its tool lands, never as an ad-hoc command.
 
@@ -103,11 +103,11 @@ All commands route through the root `Makefile`. No dev server, type-check, unit-
 |---------|-------------|---------|-------------------|
 | Fork-owned source | every static guard | `make check` | exit code and each guard's summary line |
 | The guards themselves | dual-assertion self-test on a fixture repo | `make test-guardrails` | per-guard PASS lines, `0 failed` |
-| Fortran behavior of a commit | cluster build and run, compared with the oracle pin | `make compare` | verdict `PASS` naming commit, experiment and counts |
+| Fortran behavior of a commit | cluster comparison and readback | `make compare`, `make compare-result` | same `PASS` with experiment, input set, run mode, commit, pin and counts |
+| Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
 
 - Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`.
-- What the compare proves today: the commit's pure-Fortran build reproduces the pinned reference (monitor lines exact, state files byte-identical).
-  It does not prove hybrid parity; no hybrid build exists yet (see the contract below).
+- Compare proves pure-Fortran parity for the main input set in single-process mode (monitor lines exact, state files byte-identical). No hybrid build exists yet (see the contract below).
 - A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 
 ## Source of Truth & Refactor Contract

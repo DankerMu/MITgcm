@@ -226,7 +226,18 @@ verification:
       required_at: "L2+"
     reference_reproducibility:
       command: "make compare"
-      evidence: "verdict PASS with commit, experiment, monitor-line and state-file counts"
+      parameters: "EXP=<experiment> INPUT=input RUNMODE=single REV=<commit> (defaults: smoke, input, single, HEAD)"
+      evidence: "PASS with experiment, input set, run mode, commit, pin, monitor-line and state-file counts"
+      required_at: "L3+"
+    verdict_readback:
+      command: "make compare-result"
+      parameters: "same as make compare"
+      evidence: "same verdict line for that case without submitting a job"
+      required_at: "L3+"
+    reference_readiness:
+      command: "make oracle-ref"
+      parameters: "EXP=<experiment> INPUT=input RUNMODE=single (defaults: smoke, input, single)"
+      evidence: "ready for experiment, input set, run mode and pin without writing or clearing a verdict"
       required_at: "L3+"
   enforced_by: "check_rendered_harness.py matrix-to-target check + PR Runtime evidence section"
 

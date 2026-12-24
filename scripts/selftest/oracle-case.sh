@@ -1,0 +1,99 @@
+# shellcheck shell=bash disable=SC2154  # fixtures from test-guardrails.sh and oracle-job.sh
+# Exercise the real uploads and the job through the stub scheduler in section 16.
+job_git checkout --quiet same
+cd "$job_source" || exit 1
+cp -R "$fx/scripts" "$fx/constraints.yaml" "$fx/Makefile" . || exit 1
+rewrite_constraint '^    pin: .*$' "    pin: \"$job_pin\""
+rewrite_constraint '^    smoke_experiment: .*$' '    smoke_experiment: "exp1"'
+item_dir="$tmp/scratch/zoltan/cases"
+item_jobs="$item_dir/jobs/exp1"
+item_pin="$item_jobs/input/single/$job_pin"
+item_ref="reference for exp1 input=input runmode=single at $job_pin"
+item_retry="make oracle-ref EXP=exp1 INPUT=input RUNMODE=single"
+item_calls="$job_tools/submissions"
+
+# expect_item NAME STATUS TEXTS [VAR=VALUE...] CMD... — also guard every read
+# against accidental submission and every preparation against a verdict.
+expect_item() {
+  local label="$1" code="$2" expected="$3"
+  shift 3
+  : > "$item_calls"
+  expect_exact "oracle case: $label" "$code" "$expected" on_stub MITGCM_HPC_HOST=hidden-alias \
+    MITGCM_HPC_DIR="$item_dir" MITGCM_HPC_OPTFILE=fixture_a STUB_TOOLS="$job_tools" "$@"
+  if leaks "$out" > /dev/null ||
+    { [[ " $* " = *" result "* || " $* " = *" compare-result "* ]] && [ -s "$item_calls" ]; } ||
+    { [[ " $* " = *" ref "* || " $* " = *" oracle-ref "* ]] && [[ $out = *PASS* || $out = *FAIL* || $out = *ERROR* || $out = *compare-result* ]]; }; then
+    echo "FAIL  oracle case: $label — leaked a name, submitted on read or reported a verdict for a reference"
+    fail=$((fail + 1))
+  fi
+}
+
+# Preparation must leave both the absence and the presence of a pin verdict intact.
+expect_item "prepare without a comparison" 0 "=oracle: $item_ref is ready" make -s oracle-ref
+expect_item "no verdict after preparation" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_pin"
+mkdir -p "$item_pin"
+printf 'FAIL\noriginal disagreement\n' > "$item_pin/verdict"
+echo original > "$item_pin/slurm.log"
+: > "$JOB_BUILDS"
+expect_item "prepare again from cache" 0 "=oracle: $item_ref is ready" make -s oracle-ref EXP=exp1 INPUT=input RUNMODE=single
+expect_accept "oracle case: cached preparation did not build" test ! -s "$JOB_BUILDS"
+expect_item "preserve pin verdict and log" 1 "=original
+=oracle: FAIL — original disagreement" bash "$hpc" result exp1 "$job_pin"
+expect_item "no fresh preparation" 2 "no valid preparation" STUB_ACTION=skip bash "$hpc" ref exp1
+expect_item "malformed preparation" 2 "no valid preparation" STUB_ACTION=malformed bash "$hpc" ref exp1
+expect_item "another item's preparation" 2 "no valid preparation" STUB_ACTION=mismatch bash "$hpc" ref exp1
+expect_item "failed job despite a ready record" 2 "no valid preparation" STUB_ACTION=failed bash "$hpc" ref exp1
+expect_item "reference connection dropped" 2 "re-run '$item_retry'" STUB_ACTION=drop bash "$hpc" ref exp1
+expect_item "retry preparation" 0 "=oracle: $item_ref is ready" bash "$hpc" ref exp1
+expect_accept "oracle case: retry did not rebuild" test ! -s "$JOB_BUILDS"
+
+# Each comparison and its readback must name the exact same item and outcome.
+item_reference=$job_pin
+compare_item() {
+  local label="$1" code="$2" line="=oracle: $3 — experiment=exp1 input=input runmode=single candidate=$4 pin=$item_reference files=$5 — $6"
+  expect_item "$label" "$code" "$line" bash "$hpc" compare exp1 "$4" input single
+  expect_item "$label readback" "$code" "$line" bash "$hpc" result exp1 "$4"
+}
+item_pass="=oracle: PASS — experiment=exp1 input=input runmode=single candidate=$job_same pin=$job_pin files=2 — exp1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and 2 state files identical."
+expect_item "defaults" 0 "$item_pass" make -s compare
+expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
+expect_item "select another experiment" 0 "${item_pass//exp1/exp2}" make -s compare EXP=exp2
+expect_item "read another experiment" 0 "${item_pass//exp1/exp2}" make -s compare-result EXP=exp2
+expect_item "prepare another experiment" 0 "=oracle: ${item_ref/exp1/exp2} is ready" make -s oracle-ref EXP=exp2
+compare_item "different output" 1 FAIL "$job_different" unknown "exp1: candidate $job_different differs from pin $job_pin"
+compare_item "broken candidate" 1 FAIL "$job_broken" 0 "the candidate build or run failed"
+compare_item "incomplete comparison" 2 ERROR "$job_unknown" unknown "exp1: the comparator could not compare the runs"
+expect_item "comparison dropped" 2 "make compare-result EXP=exp1 INPUT=alt RUNMODE=mpi REV=$job_different" \
+  STUB_ACTION=drop bash "$hpc" compare exp1 "$job_different" alt mpi
+
+for item_pair in alt/single input/mpi input/unknown; do
+  item_input=${item_pair%/*} item_mode=${item_pair#*/}
+  item_id="exp1 input=$item_input runmode=$item_mode"
+  item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — unsupported input or run mode"
+  expect_item "unsupported $item_pair" 2 "$item_error" make -s compare EXP=exp1 REV="$job_different" INPUT="$item_input" RUNMODE="$item_mode"
+  expect_item "unsupported $item_pair readback" 2 "$item_error" bash "$hpc" result exp1 "$job_different" "$item_input" "$item_mode"
+  expect_item "unsupported preparation $item_pair" 2 "reference for $item_id at $job_pin: unsupported input or run mode" \
+    make -s oracle-ref EXP=exp1 INPUT="$item_input" RUNMODE="$item_mode"
+  mkdir -p "$item_jobs/$item_pair/$job_same"
+  printf 'PASS\n%s\n' "$item_pair" > "$item_jobs/$item_pair/$job_same/verdict"
+  expect_item "stored $item_pair" 0 "=oracle: PASS — $item_pair" make -s compare-result INPUT="$item_input" RUNMODE="$item_mode"
+done
+expect_item "no fallback to a sibling" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_same" alt mpi
+expect_item "redact a name in preparation output" 2 "input=<cluster-host>" bash "$hpc" ref exp1 hidden-alias
+expect_item "redact a name in retry advice" 2 "INPUT=<cluster-user>" STUB_ACTION=drop bash "$hpc" ref exp1 zoltan
+expect_item "bad experiment" 2 "invalid experiment" make -s oracle-ref EXP=.
+expect_item "bad input name" 2 "invalid input" make -s compare INPUT=..
+expect_item "bad run mode" 2 "invalid run mode" make -s oracle-ref RUNMODE=../single
+expect_item "embedded newline" 2 "invalid input" bash "$hpc" result exp1 HEAD $'input\nother'
+expect_item "shell metacharacters" 2 "invalid run mode" make -s compare 'RUNMODE=single"; touch escaped; echo "'
+expect_item "literal make argument" 2 "invalid input" make -s compare 'INPUT=$(shell touch escaped)'
+expect_accept "oracle case: make passed a literal argument" test ! -e escaped
+
+rm -f "$item_jobs/input/single/$job_broken/verdict" || exit 1
+item_reference=$job_broken
+rewrite_constraint '^    pin: .*$' "    pin: \"$job_broken\""
+expect_item "broken reference" 2 "reference for exp1 input=input runmode=single at $job_broken: the reference build or run failed" \
+  bash "$hpc" ref exp1
+expect_accept "oracle case: reference failure left no verdict" test ! -e "$item_jobs/input/single/$job_broken/verdict"
+compare_item "broken reference during comparison" 2 ERROR "$job_same" 0 "the reference build or run failed"
+cd "$fx" || exit 1

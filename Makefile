@@ -6,10 +6,13 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := check
 
-# Experiment and commit for the oracle targets; empty EXP means the smoke
-# experiment named in constraints.yaml refactor_contract.oracle.smoke_experiment.
-EXP ?=
-REV ?= HEAD
+# Pass literal arguments via the environment, never as make or shell code.
+# The three oracle targets share the defaults in hpc.sh.
+override EXP := $(value EXP)
+override INPUT := $(value INPUT)
+override RUNMODE := $(value RUNMODE)
+override REV := $(value REV)
+export EXP INPUT RUNMODE REV
 
 GUARDS := scripts/guards
 PIN = $(shell python3 $(GUARDS)/constraint.py refactor_contract.oracle.pin)
@@ -115,13 +118,13 @@ test-guardrails:
 
 # ── Oracle (runs on the verification cluster) ──────────────────
 oracle-ref:
-	@bash scripts/oracle/hpc.sh ref $(EXP)
+	@bash scripts/oracle/hpc.sh ref "$$EXP" "$$INPUT" "$$RUNMODE"
 
 compare:
-	@bash scripts/oracle/hpc.sh compare "$(EXP)" "$(REV)"
+	@bash scripts/oracle/hpc.sh compare "$$EXP" "$$REV" "$$INPUT" "$$RUNMODE"
 
 compare-result:
-	@bash scripts/oracle/hpc.sh result "$(EXP)" "$(REV)"
+	@bash scripts/oracle/hpc.sh result "$$EXP" "$$REV" "$$INPUT" "$$RUNMODE"
 
 # ── Migration ──────────────────────────────────────────────────
 # The source census behind migration/FEASIBILITY.md: every count it cites.
