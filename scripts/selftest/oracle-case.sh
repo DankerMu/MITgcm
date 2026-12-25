@@ -1,5 +1,59 @@
 # shellcheck shell=bash disable=SC2154  # fixtures from test-guardrails.sh and oracle-job.sh
 # Exercise the real uploads and the job through the stub scheduler in section 16.
+# The alternate cases exercise the actual uploaded job with both revisions
+# in a separate family, leaving the ordinary pin and its output unchanged.
+job_git checkout --quiet pin
+touch "$job_exp/code/inspect-inputs"
+echo package > "$job_exp/input/data.pkg"
+echo netcdf > "$job_exp/input/data.mnc"
+mkdir -p "$job_exp"/input.{Choice,Fill,Local,Delegate,Skip,Disabled,Fail,Empty}
+touch "$job_exp/input.Empty/.keep"
+echo 2.50 > "$job_exp/input.Choice/data"
+echo ordinary > "$job_exp/input.Choice/data.exch2"
+echo override > "$job_exp/input.Choice/data.exch2.mpi"
+echo alternate > "$job_exp/input.Fill/data.pkg"
+echo local > "$job_exp/input.Local/data.exch2"
+commit_job without-script
+job_plain=$job_sha
+printf '#!/bin/sh\necho main >> inputs.log\n' > "$job_exp/input/prepare_run"
+printf '#!/bin/sh\necho choice >> inputs.log\n' > "$job_exp/input.Choice/prepare_run"
+printf '#!/bin/sh\necho delegate >> inputs.log\n../input/prepare_run\n' > "$job_exp/input.Delegate/prepare_run"
+printf '#!/bin/sh\nexit 0\n' > "$job_exp/input.Skip/prepare_run"
+printf '#!/bin/sh\necho preparation-stopped >&2\nexit 7\n' > "$job_exp/input.Fail/prepare_run"
+chmod +x "$job_exp"/input*/prepare_run
+echo 'exit 7' > "$job_exp/input.Disabled/prepare_run"
+commit_job alternatives
+job_alternatives=$job_sha
+echo "unchanged" > "$job_exp/code/NOTES"
+commit_job alternate-same
+job_alike=$job_sha
+echo 2.51 > "$job_exp/input.Choice/data"
+commit_job alternate-different
+job_changed=$job_sha
+job_git checkout --quiet alternatives
+cp "$job_exp"/input.{Fail,Choice}/prepare_run
+commit_job alternate-fails
+job_fails=$job_sha
+job_git checkout --quiet alternatives
+printf 'input.Choice export-ignore\n' > "$job_exp/.gitattributes"
+commit_job excluded-choice
+job_excluded=$job_sha
+job_git checkout --quiet alternatives
+mkdir "$job_exp/tr_run.Choice" && touch "$job_exp/tr_run.Choice/old-output"
+commit_job occupied-run
+job_occupied=$job_sha
+job_git checkout --quiet alternatives
+job_git rm -qr verification/exp1/input.Choice
+commit_job missing-choice
+job_absent=$job_sha
+echo "file, not directory" > "$job_exp/input.Choice"
+commit_job choice-file
+job_file=$job_sha
+job_git checkout --quiet alternatives
+job_git rm -qr verification/exp1/input
+commit_job missing-primary
+job_missing_main=$job_sha
+
 job_git checkout --quiet same
 cd "$job_source" || exit 1
 cp -R "$fx/scripts" "$fx/constraints.yaml" "$fx/Makefile" . || exit 1
@@ -97,7 +151,8 @@ compare_item() {
 }
 # Format fields directly: a pin ending in 4 also contains "4 files=".
 expected_pass() {
-  echo "=oracle: PASS — experiment=$1 input=input runmode=$2 candidate=$job_same pin=$job_pin files=$3 — $1: candidate $job_same reproduces pin $job_pin — compare: 1 monitor lines and $3 files identical."
+  local input=${4:-input} cand=${5:-$job_same} pin=${6:-$job_pin}
+  echo "=oracle: PASS — experiment=$1 input=$input runmode=$2 candidate=$cand pin=$pin files=$3 — $1: candidate $cand reproduces pin $pin — compare: 1 monitor lines and $3 files identical."
 }
 item_pass=$(expected_pass exp1 single 4)
 item_mpi=$(expected_pass exp1 mpi 28)
@@ -231,10 +286,12 @@ expect_item "comparison dropped" 2 "make compare-result EXP=exp1 INPUT=alt RUNMO
 for item_pair in alt/single input/mth input/unknown; do
   item_input=${item_pair%/*} item_mode=${item_pair#*/}
   item_id="exp1 input=$item_input runmode=$item_mode"
-  item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — unsupported input or run mode"
+  item_reason="unsupported input or run mode"
+  if [ "$item_input" = alt ]; then item_reason="missing input directory input.alt at $job_pin"; fi
+  item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — $item_reason"
   expect_item "unsupported $item_pair" 2 "$item_error" make -s compare EXP=exp1 REV="$job_different" INPUT="$item_input" RUNMODE="$item_mode"
   expect_item "unsupported $item_pair readback" 2 "$item_error" bash "$hpc" result exp1 "$job_different" "$item_input" "$item_mode"
-  expect_item "unsupported preparation $item_pair" 2 "reference for $item_id at $job_pin: unsupported input or run mode" \
+  expect_item "unsupported preparation $item_pair" 2 "reference for $item_id at $job_pin: $item_reason" \
     make -s oracle-ref EXP=exp1 INPUT="$item_input" RUNMODE="$item_mode"
   mkdir -p "$item_jobs/$item_pair/$job_same"
   printf 'PASS\n%s\n' "$item_pair" > "$item_jobs/$item_pair/$job_same/verdict"
@@ -264,4 +321,120 @@ expect_item "disabled package during preparation" 2 "genmake2 disabled packages:
 expect_accept "oracle case: no verdict from disabled preparation" test ! -e "$item_jobs/input/single/$job_disabled/verdict"
 compare_item "disabled package during comparison" 2 ERROR "$job_same" 0 \
   "the reference build or run failed: genmake2 disabled packages: mnc"
+
+# Observe the linked inputs from the stub model. Compare the cached reference
+# with literal paths and values: two identically wrong runs must not pass.
+input_pin() {
+  rewrite_constraint '^    pin: .*$' "    pin: \"$1\""
+  input_reference=$1
+}
+
+input_case() {
+  local set_name=$1 mode=$2 files=5 line expected=$4
+  if [ "$mode" = mpi ]; then files=29; fi
+  line=$(expected_pass exp1 "$mode" "$files" "$set_name" "$input_candidate" "$input_reference")
+  : > "$JOB_BUILDS"
+  expect_item "$set_name $mode compare" 0 "$line" JOB_EXCH2="$3" make -s compare \
+    INPUT="$set_name" RUNMODE="$mode" REV="$input_candidate"
+  expect_accept "$set_name $mode independent reference" test "$(cat "$JOB_BUILDS")" = $'ref\ncand'
+  expect_accept "$set_name $mode preparation and input sources" test \
+    "$(cat "$item_dir/cache/$input_reference"/*/exp1/"$set_name/$mode"/inputs.log)" = "$expected"
+  expect_item "$set_name $mode readback" 0 "$line" make -s compare-result \
+    INPUT="$set_name" RUNMODE="$mode" REV="$input_candidate"
+}
+
+# The input must be present on both sides, even with a warm reference.
+missing_input() {
+  local label=$1 revision=$2 missing=$3 at=$4 line
+  line="=oracle: ERROR — experiment=exp1 input=Choice runmode=single candidate=$revision pin=$input_reference files=0 — missing input directory $missing at $at"
+  : > "$JOB_BUILDS"
+  expect_item "$label" 2 "$line" make -s compare INPUT=Choice REV="$revision"
+  expect_item "$label readback" 2 "$line" make -s compare-result INPUT=Choice REV="$revision"
+  expect_accept "$label before any build" test ! -s "$JOB_BUILDS"
+}
+
+input_pin "$job_absent"
+missing_input "only candidate has the input" "$job_alike" input.Choice "$job_absent"
+expect_item "missing alternate preparation" 2 "missing input directory input.Choice at $job_absent" \
+  make -s oracle-ref INPUT=Choice
+expect_accept "missing preparation wrote no verdict" test ! -e "$item_jobs/Choice/single/$job_absent/verdict"
+input_pin "$job_alternatives"
+missing_input "candidate missing alternate before first build" "$job_absent" input.Choice "$job_absent"
+missing_input "candidate missing primary" "$job_missing_main" input "$job_missing_main"
+missing_input "file instead of alternate directory" "$job_file" input.Choice "$job_file"
+for revision in "$job_excluded" "$job_occupied"; do
+  : > "$JOB_BUILDS"
+  expect_item "incomplete export or occupied alternate directory $revision" 2 "oracle: ERROR
+could not check out the candidate $revision" make -s compare INPUT=Choice REV="$revision"
+  expect_accept "refused before either build" test ! -s "$JOB_BUILDS"
+done
+input_candidate=$job_alike
+primary_line=$(expected_pass exp1 single 5 input "$job_alike" "$job_alternatives")
+expect_item "primary before alternates" 0 "$primary_line" make -s compare REV="$job_alike"
+choice_sources='choice
+tr_run.Choice
+../input.Choice/data=2.50
+../input/data.pkg=package
+../input/data.mnc=netcdf'
+fill_sources='tr_run.Fill
+../input/data=1.25
+../input.Fill/data.pkg=alternate
+../input/data.mnc=netcdf
+../input/data.exch2=single'
+primary_sources='../input/data=1.25
+../input/data.pkg=package
+../input/data.mnc=netcdf
+../input/data.exch2=single'
+input_case Choice single ordinary "$choice_sources
+../input.Choice/data.exch2=ordinary"
+input_case Choice mpi override "$choice_sources
+../input.Choice/data.exch2.mpi=override"
+input_case Fill mpi single "main
+$fill_sources"
+input_case Fill single single "main
+$fill_sources"
+input_case Local mpi local "main
+tr_run.Local
+../input/data=1.25
+../input/data.pkg=package
+../input/data.mnc=netcdf
+../input.Local/data.exch2=local"
+input_case Delegate single single "delegate
+main
+tr_run.Delegate
+$primary_sources"
+input_case Skip single single "tr_run.Skip
+$primary_sources"
+input_case Disabled single single "tr_run.Disabled
+$primary_sources"
+input_case Empty single single "main
+tr_run.Empty
+$primary_sources"
+missing_input "candidate missing alternate with cache" "$job_absent" input.Choice "$job_absent"
+expect_item "alternate changes the output" 1 "candidate $job_changed differs from pin $job_alternatives
+Eta.0000000010.data  file differs byte-for-byte" JOB_EXCH2=ordinary bash "$hpc" compare exp1 "$job_changed" Choice single
+: > "$JOB_BUILDS"
+expect_item "alternate cache hit" 0 "=oracle: reference for exp1 input=Choice runmode=single at $job_alternatives is ready" \
+  make -s oracle-ref INPUT=Choice
+expect_accept "cached alternate preparation did not build" test ! -s "$JOB_BUILDS"
+expect_item "alternate preparation left no pin verdict" 2 "no verdict recorded" make -s compare-result REV="$job_alternatives" INPUT=Choice
+expect_item "alternate verdict preserved" 0 "$(expected_pass exp1 single 5 Choice "$job_alike" "$job_alternatives")" \
+  make -s compare-result INPUT=Choice REV="$job_alike"
+expect_item "primary verdict preserved" 0 "$primary_line" make -s compare-result REV="$job_alike"
+
+: > "$JOB_BUILDS.runs"
+expect_item "failed candidate preparation" 1 "oracle: FAIL
+the candidate build or run failed: prepare_run failed
+preparation-stopped" JOB_EXCH2=ordinary bash "$hpc" compare exp1 "$job_fails" Choice single
+expect_item "failed reference preparation" 2 "oracle: ERROR
+the reference build or run failed: prepare_run failed" make -s compare INPUT=Fail REV="$job_alike"
+expect_item "failed alternate readiness" 2 "prepare_run failed" make -s oracle-ref INPUT=Fail
+expect_accept "no model after failed script" test ! -s "$JOB_BUILDS.runs"
+expect_accept "no cache after failed script" test -z "$(find "$item_dir/cache/$job_alternatives" -name Fail)"
+input_pin "$job_plain"
+expect_item "primary missing with no cache" 2 "could not check out the candidate $job_no_input" \
+  make -s compare REV="$job_no_input"
+expect_accept "no reference cached for absent primary" test ! -d "$item_dir/cache/$job_plain"
+input_candidate=$job_plain
+input_case Fill single single "$fill_sources"
 cd "$fx" || exit 1

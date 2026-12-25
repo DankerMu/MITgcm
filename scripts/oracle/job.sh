@@ -12,7 +12,7 @@
 #   MODE     ref (build and run the reference) | compare (also the candidate)
 #   GENMAKE_FLAGS  extra genmake2 options, from constraints.yaml
 #                  refactor_contract.oracle.genmake_flags (may be empty)
-#   INPUT RUNMODE  input set and run mode from hpc.sh
+#   INPUT RUNMODE  input or the suffix of input.NAME, and run mode from hpc.sh
 #
 # Reference and candidate get separate checkouts and are built and run in-tree,
 # the way verification/testreport does, on the same kind of node: the
@@ -119,6 +119,7 @@ fingerprint() {
   echo "genmake2 flags: $GENMAKE_FLAGS"
   echo "genmake2: reject disabled packages" # cached outputs from unchecked builds are not evidence
   echo "NetCDF Fortran: $nc_version $nc_key"
+  echo "prepare_run: check exit status" # an older cache could follow failed preparation
   echo "run mode: $RUNMODE"
   if [ "$RUNMODE" = mpi ]; then
     echo "project Open MPI: $mpi_key"
@@ -146,6 +147,17 @@ mpi_ranks() (
     }'
 )
 
+# An alternate needs both directories, even if the reference is cached.
+# Check the exact Git paths before building either side, including on a
+# case-insensitive filesystem. A same-named blob is not a directory.
+check_inputs() {
+  local dir
+  for dir in "${input_dirs[@]}"; do
+    [ "$(git --git-dir="$DIR/repo.git" cat-file -t "$1:verification/$EXP/$dir" 2>/dev/null)" = tree ] ||
+      give_up "missing input directory $dir at $1"
+  done
+}
+
 # checkout ROLE SHA — export the tree of SHA to $work/ROLE.
 checkout() {
   src="$work/$1"
@@ -157,6 +169,9 @@ checkout() {
   if [ ! -d "$src/verification/$EXP/code" ] || [ ! -d "$src/verification/$EXP/input" ]; then
     echo "oracle: experiment \"$EXP\" has no code/ and input/ directory at $2" >&2
     return 1
+  fi
+  if [ "$INPUT" != input ]; then
+    [ -d "$src/verification/$EXP/${input_dirs[0]}" ] && mkdir "$src/$run_path" || return 1
   fi
 }
 
@@ -201,7 +216,7 @@ check_packages() {
 # carries a configuration failure to both the verdict and preparation paths.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_and_run() {
-  local exp_dir="$1/verification/$EXP" ranks="$2" mods=../code flags="$GENMAKE_FLAGS" f name
+  local exp_dir="$1/verification/$EXP" run="$1/$run_path" ranks="$2" mods=../code flags="$GENMAKE_FLAGS" f name dir
   (
     cd "$exp_dir/build" || exit 1
     if [ "$RUNMODE" = mpi ]; then
@@ -240,22 +255,27 @@ build_and_run() {
     echo "oracle: ${1##*/} mnc compiled and linked with static NetCDF Fortran $nc_version"
   fi
   (
-    cd "$exp_dir/run" || exit 1
+    cd "$run" || exit 1
+    shopt -s nullglob # an input directory need not have any visible files
     if [ "$RUNMODE" = mpi ]; then
-      for f in ../input/*.mpi; do
+      for f in "../${input_dirs[0]}"/*.mpi; do
         [ -f "$f" ] || continue
         name=${f##*/}
         ln -s "$f" "./${name%.mpi}" || exit 1
       done
     fi
-    for f in ../input/*; do
-      name=${f##*/}
-      if [ ! -d "$f" ] && [ ! -r "$name" ]; then
-        ln -s "$f" "./$name" || exit 1
-      fi
+    # As in testreport's linkdata, later directories only fill gaps.
+    # prepare_run is selected by this same precedence, including a no-op.
+    for dir in "${input_dirs[@]}"; do
+      for f in "../$dir"/*; do
+        name=${f##*/}
+        if [ ! -d "$f" ] && [ ! -r "./$name" ]; then
+          ln -s "$f" "./$name" || exit 1
+        fi
+      done
     done
     if [ -x ./prepare_run ]; then
-      ./prepare_run > prepare_run.log 2>&1
+      ./prepare_run > prepare_run.log 2>&1 || exit 2
     fi
     ulimit -s unlimited 2>/dev/null
     if [ "$RUNMODE" = mpi ]; then
@@ -282,12 +302,18 @@ build_and_run() {
       fi
     done
   ) || {
-    echo "oracle: run did not end normally in $exp_dir/run; last lines of output.txt and stderr.txt:" >&2
-    tail -n 10 "$exp_dir/run/output.txt" "$exp_dir/run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
+    if [ "$?" -eq 2 ]; then
+      build_problem="prepare_run failed"
+      echo "oracle: $build_problem in $run" >&2
+      tail -n 10 "$run/prepare_run.log" 2>/dev/null | sed 's/^/  /' >&2
+    else
+      echo "oracle: run did not end normally in $run; last lines of output.txt and stderr.txt:" >&2
+      tail -n 10 "$run/output.txt" "$run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
+    fi
     return 1
   }
   local nc_count
-  nc_count=$(find "$exp_dir/run" -mindepth 2 -type f -name '*.nc' -print | wc -l)
+  nc_count=$(find "$run" -mindepth 2 -type f -name '*.nc' -print | wc -l)
   echo "oracle: ${1##*/} nested NetCDF outputs: $nc_count"
 }
 
@@ -309,7 +335,14 @@ store() {
 }
 
 echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
-[ "$INPUT" = input ] || give_up "unsupported input or run mode"
+input_dirs=(input)
+run_path="verification/$EXP/run"
+if [ "$INPUT" != input ]; then
+  input_dirs=("input.$INPUT" input)
+  run_path="verification/$EXP/tr_run.$INPUT"
+  check_inputs "$PIN"
+  if [ "$MODE" = compare ]; then check_inputs "$CAND"; fi
+fi
 ref_ranks=1 cand_ranks=1
 case "$RUNMODE" in
   single) ;;
@@ -345,12 +378,17 @@ want=$(fingerprint) || give_up "could not read tools/build_options/$OPTFILE at t
 id=$(printf '%s\n' "$want" | sha1sum | cut -d ' ' -f 1)
 [ -n "$id" ] || give_up "could not compute the fingerprint id"
 entry="$DIR/cache/$PIN/$id/$ITEM"
+# Validate the candidate export too before starting either model. A directory
+# present in Git can still be missing from git archive (export-ignore).
+if [ "$MODE" = compare ]; then
+  checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
+fi
 if [ -d "$entry" ]; then
   echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
 else
   checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"
   build_and_run "$work/ref" "$ref_ranks" || give_up "the reference build or run failed${build_problem:+: $build_problem}"
-  store "$work/ref/verification/$EXP/run"
+  store "$work/ref/$run_path"
   echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
 fi
 
@@ -359,15 +397,14 @@ if [ "$MODE" = ref ]; then
   exit 0
 fi
 
-# ── Candidate: always a fresh checkout, build and run ──────────
-checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
+# ── Candidate: always build and run the fresh checkout ────────
 build_and_run "$work/cand" "$cand_ranks" || {
   verdict FAIL "the candidate build or run failed${build_problem:+: $build_problem}"
   exit 1
 }
 
 files=unknown # until the comparator reports how many files it compared
-summary=$(python3 "$JOBDIR/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/verification/$EXP/run" 2>&1)
+summary=$(python3 "$JOBDIR/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/$run_path" 2>&1)
 rc=$?
 printf '%s\n' "$summary"
 # The status alone proves nothing: python3 exits 0 on an empty file and 1 on a

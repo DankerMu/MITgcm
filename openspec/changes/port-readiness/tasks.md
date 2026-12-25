@@ -90,9 +90,9 @@ Minimal mergeable slice: atomic - 依赖准备、`NETCDF_ROOT` 和指纹三者�
 
 落地顺序：本组在第 9 组（MPI 运行方式）之后落地，见本文件开头的约定。MPI 运行方式这时已经存在，`.mpi` 输入文件对备用输入集的规则在本组实现。
 
-- [ ] 8.1 `job.sh`：备用输入集在自己的运行目录运行；先链接备用输入集的文件，再用主输入集补齐；执行两者的 `prepare_run`；输入集不存在时结论 `ERROR`；`RUNMODE=mpi` 时第一输入目录是备用输入集自己的目录，只有那里的 `<名字>.mpi` 充当 `<名字>`，主输入集里的 `.mpi` 文件不参与替换。验证：夹具用例“同名文件取备用输入集的”“缺的文件取主输入集的”“输入集不存在得 `ERROR`”“`RUNMODE=mpi` 时备用输入集自己的 `data.exch2.mpi` 充当 `data.exch2`”“`RUNMODE=mpi` 时备用输入集自己没有 `.mpi` 文件就不取主输入集的”通过
-- [ ] 8.2 集群证据：`make compare EXP=<有备用输入集的实验> INPUT=<名字>` 结论为 `PASS`；另对一个开启 NetCDF 输出、`data.mnc` 取自主输入集的备用输入集结论为 `PASS`
-- [ ] 8.3 `AGENTS.md` 已知盲区里“只跑主输入集”的表述改为事实。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
+- [x] 8.1 `job.sh`：备用输入集在自己的运行目录运行；先链接备用输入集的文件，再用主输入集补齐；只执行运行目录中优先链接且可执行的 `prepare_run`，不额外调用主脚本；输入集不存在时结论 `ERROR`；`RUNMODE=mpi` 时第一输入目录是备用输入集自己的目录，只有那里的 `<名字>.mpi` 充当 `<名字>`，主输入集里的 `.mpi` 文件不参与替换。验证：夹具用例“同名文件取备用输入集的”“缺的文件取主输入集的”“输入集不存在得 `ERROR`”“`RUNMODE=mpi` 时备用输入集自己的 `data.exch2.mpi` 充当 `data.exch2`”“`RUNMODE=mpi` 时备用输入集自己没有 `.mpi` 文件就不取主输入集的”通过
+- [x] 8.2 集群证据：`make compare EXP=<有备用输入集的实验> INPUT=<名字>` 结论为 `PASS`；另对一个开启 NetCDF 输出、`data.mnc` 取自主输入集的备用输入集结论为 `PASS`
+- [x] 8.3 `AGENTS.md` 已知盲区里“只跑主输入集”的表述改为事实。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320
 
 Suggested fixture level: expanded - 改变运行目录的组织和输入文件的链接方式
 Minimal mergeable slice: atomic - 运行目录与链接顺序分开合并，会得到一个用错输入文件的运行
