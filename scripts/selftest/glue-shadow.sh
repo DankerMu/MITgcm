@@ -105,16 +105,42 @@ expect_exact "glue: mismatched origin" 2 "invalid census row" bash "$glue_guard"
 printf '%s\n' 'print("main.F\teesupp/src/main.F\t1")' 'raise SystemExit(1)' > migration/census.py
 expect_exact "glue: producer failed after partial output" 2 "cannot run source census" bash "$glue_guard"
 
-# setup changes the repository's hook configuration. Use a fresh repository
-# without remotes and expose every required tool except uv, including uvx.
-mkdir "$tmp/glue-tools" "$tmp/glue-setup" && cd "$tmp/glue-setup" || exit 1
-git init --quiet . && cp "$repo_root/Makefile" . || exit 1
-for tool in git python3 uvx cppcheck gitleaks; do
+# setup changes Git configuration. Test both a clone without remotes and a
+# local upstream, starting fresh so a previous setup cannot mask a failure.
+mkdir "$tmp/glue-tools" && git init --quiet --bare "$tmp/glue-upstream" || exit 1
+glue_tool_case() {
+  local target=$1 label=$2 status=$3 detail=$4 dir upstream
+  for upstream in no yes; do
+    dir=$(mktemp -d "$tmp/glue-setup.XXXXXX") || exit 1
+    git init --quiet "$dir" && cp "$repo_root/Makefile" "$dir/" || exit 1
+    if [ "$upstream" = yes ]; then
+      git -C "$dir" remote add upstream "$tmp/glue-upstream" || exit 1
+      label="$label with local upstream"
+    fi
+    expect_exact "$label" "$status" "$detail" env PATH="$tmp/glue-tools" "$(command -v make)" -s -C "$dir" "$target"
+    [ "$target" = setup ] || return 0
+  done
+  expect_exact "$label hooks" 0 '==.git-hooks' git -C "$dir" config --local --get-all core.hooksPath
+  expect_exact "$label push disabled" 0 '==DISABLED' git -C "$dir" remote get-url --push --all upstream
+  expect_exact "$label fetch unchanged" 0 "==$tmp/glue-upstream" git -C "$dir" remote get-url --all upstream
+}
+for tool in git python3 uvx cppcheck gitleaks cpp gfortran; do
   ln -s "$(command -v "$tool")" "$tmp/glue-tools/$tool" || exit 1
 done
-expect_exact "glue: setup requires uv even with uvx" 2 '=setup: missing tool "uv"' \
-  env PATH="$tmp/glue-tools" "$(command -v make)" -s setup
+glue_tool_case setup "glue: setup requires uv even with uvx" 2 '=setup: missing tool "uv"'
 ln -s "$(command -v uv)" "$tmp/glue-tools/uv" || exit 1
-expect_exact "glue: setup accepts all required tools" 0 '=setup: done.' \
-  env PATH="$tmp/glue-tools" "$(command -v make)" -s setup
+glue_tool_case setup "glue: setup accepts all required tools" 0 '=setup: done.'
+for tool in cpp gfortran; do
+  mv "$tmp/glue-tools/$tool" "$tmp/glue-tools/absent" || exit 1
+  for action in setup test-guardrails; do
+    glue_tool_case "$action" "OpenMP fixture: $action requires $tool" 2 "=$action: missing tool \"$tool\""
+  done
+  mv "$tmp/glue-tools/absent" "$tmp/glue-tools/$tool" || exit 1
+done
+mv "$tmp/glue-tools/gfortran" "$tmp/glue-tools/unsupported" || exit 1
+printf '#!/bin/sh\nexit 1\n' > "$tmp/glue-tools/gfortran"
+chmod +x "$tmp/glue-tools/gfortran"
+for action in setup test-guardrails; do
+  glue_tool_case "$action" "OpenMP fixture: $action checks compiler support" 2 "=$action: gfortran with -fopenmp is required"
+done
 cd "$fx" || exit 1

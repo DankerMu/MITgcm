@@ -28,6 +28,15 @@ GITLEAKS := gitleaks git --no-banner --no-color --redact
 	test test-pairing coverage test-guardrails oracle-ref compare compare-result sweep-list sweep sweep-result census census-names
 
 # ── Setup ──────────────────────────────────────────────────────
+# Check the OpenMP print fixture's toolchain before the long self-test.
+define require_guard_tools
+	@missing=0; for tool in cpp gfortran $(1); do \
+		command -v $$tool >/dev/null 2>&1 || { echo "$@: missing tool \"$$tool\""; missing=1; }; done; \
+		[ $$missing -eq 0 ] || { echo "$@: install the missing tools (uv: https://docs.astral.sh/uv/, brew install gcc cppcheck gitleaks)"; exit 1; }
+	@printf 'program probe\nuse omp_lib\nend\n' | gfortran -fopenmp -fsyntax-only -x f95 - >/dev/null 2>&1 || \
+		{ echo "$@: gfortran with -fopenmp is required"; exit 1; }
+endef
+
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
 # and fails when a tool a guard needs is missing.
 setup:
@@ -37,9 +46,7 @@ setup:
 	@if command -v gh >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1; then \
 		gh repo set-default "$$(git remote get-url origin)" && echo "setup: gh default repository is origin"; \
 	else echo "setup: gh or origin missing — gh default repository not set"; fi
-	@missing=0; for tool in python3 uv uvx cppcheck gitleaks; do \
-		command -v $$tool >/dev/null 2>&1 || { echo "setup: missing tool \"$$tool\""; missing=1; }; done; \
-		[ $$missing -eq 0 ] || { echo "setup: install the missing tools (uv: https://docs.astral.sh/uv/, brew install cppcheck gitleaks)"; exit 1; }
+	$(call require_guard_tools,python3 uv uvx cppcheck gitleaks)
 	@[ -f .hpc.env ] || echo "setup: copy .hpc.env.example to .hpc.env to enable make oracle-ref / make compare"
 	@echo "setup: done."
 
@@ -127,6 +134,7 @@ coverage:
 
 # ── Guard self-proof ───────────────────────────────────────────
 test-guardrails:
+	$(call require_guard_tools)
 	@bash scripts/test-guardrails.sh
 
 # ── Oracle (list locally, build and compare on the cluster) ────

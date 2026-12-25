@@ -144,6 +144,7 @@ fingerprint() {
     echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
   elif [ "$RUNMODE" = mth ]; then
     echo "OMP_STACKSIZE=$mth_stack"
+    echo "LSR messages: thread order" # Old references captured concurrent writes in arrival order.
   fi
 }
 
@@ -338,10 +339,60 @@ check_packages() {
   fi
 }
 
+# Both LSR solvers decide convergence from global maxima (flex uses global
+# residuals or zero). Only their two collective calls can use a barrier.
+# genmake2 uses DEFINES in the .F -> .f (or .for) recipe. Give each unit
+# its own entry and keep PRINT_MESSAGE itself and all other callers intact.
+lsr_rules() (
+  set -C # An earlier prepare_run must not redirect a later build through a link.
+  [[ $1 != *[[:space:]]* ]] || return 1 # MAKEFILES is a whitespace-delimited list.
+  cat > "$1.mk" <<'MAKE' || return 1
+seaice_lsr.f seaice_lsr.for lsr.f lsr.for: DEFINES += -DLSR_EMIT=mth_$(basename $@) -include '$(basename $(MAKEFILES)).inc'
+MAKE
+  cat > "$1.inc" <<'FORTRAN'
+      SUBROUTINE LSR_EMIT(msg, unit, sq, myThid)
+      USE omp_lib
+      IMPLICIT NONE
+      CHARACTER*(*) msg, sq
+      INTEGER unit, myThid, turn
+      DO turn = 0, OMP_GET_NUM_THREADS()-1
+       IF (OMP_GET_THREAD_NUM().EQ.turn)
+     &  CALL PRINT_MESSAGE(msg, unit, sq, myThid)
+C$OMP BARRIER
+      ENDDO
+      END
+#define PRINT_MESSAGE LSR_EMIT
+FORTRAN
+)
+
+# Make silently ignores missing MAKEFILES. Check the actual preprocessed
+# units, including builds with the entire warning block compiled out.
+check_lsr() {
+  local stem src
+  for stem in seaice_lsr lsr; do
+    [ -f "$1/$stem.F" ] || continue
+    src="$1/$stem.f"
+    [ ! -f "$1/$stem.for" ] || src="$1/$stem.for"
+    awk -v fn="mth_$stem" '
+      { gsub(/[[:space:]]/, ""); $0=tolower($0) }
+      /^if/ { collective=($0=="if(doiterate4u.or.doiterate4v)then") }
+      /^endif/ { collective=0 }
+      index($0,"subroutine" fn "(")==1 { wrapper++ }
+      index($0,"call" fn "(") { calls++; if (!collective) bad=1 }
+      index($0,"callprint_message(") { delegates++ }
+      END { exit !(wrapper==1 && delegates==1 && !bad && (calls==0 || calls==2)) }
+    ' "$src" || return 1
+  done
+}
+
 # build_component ROLE BUILD — check each generator log before make depend.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_component() {
   local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name
+  if [ "$RUNMODE" = mth ]; then
+    local -x MAKEFILES="$1.mk"
+    lsr_rules "$1" || { build_problem="cannot prepare LSR rules"; return 1; }
+  fi
   if [ "$RUNMODE" = coupled ] && { [ ! -f "$build/genmake_local" ] || [ ! -s "$build/genmake_local" ] ||
       [ ! -r "$build/genmake_local" ]; }; then
     build_problem="missing or unreadable genmake_local"
@@ -381,6 +432,10 @@ build_component() {
     else
       tail -n 15 "$build/genmake.out" "$build/make.log" 2>/dev/null | sed 's/^/  /' >&2
     fi
+    return 1
+  fi
+  if [ "$RUNMODE" = mth ] && ! check_lsr "$build"; then
+    build_problem="cannot verify collective LSR messages"
     return 1
   fi
   if nm --defined-only "$build/mitgcmuv" 2>/dev/null | awk '

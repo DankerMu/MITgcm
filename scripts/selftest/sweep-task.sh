@@ -194,3 +194,12 @@ task_expect "partial sibling inputs" 1 "$task_pin" "$task_write" "FAIL PASS" "ca
 mkdir -p "$job_root/safe/input" && touch "$job_root/safe/input/untouched" || exit 1
 task_expect "reject replaced input parent" 2 "$task_link" "$task_pin" "ERROR ERROR" ref
 expect_accept "task: never clean through a linked parent" test -f "$job_root/safe/input/untouched"
+
+printf 'exp1\t%s\tmth\n' input Patch > "$task_list"
+task_expect "LSR builds reused across thread counts" 0 "$mth_lsr" "$mth_lsr" "PASS PASS" "ref cand"
+expect_accept "task: LSR two threads" diff "$mth_expected" "$job_dir/cache/$mth_lsr"/*/exp1/input/mth/STDERR.0000
+{
+  echo 1Rsolo
+  for _ in 1 2 3 4; do printf '%s\n' 1Rwarn 2Rwarn 3Rwarn 1R1.25 2R1.25 3R1.25; done
+} > "$job_root/lsr-three"
+expect_accept "task: LSR three threads" diff "$job_root/lsr-three" "$job_dir/cache/$mth_lsr"/*/exp1/Patch/mth/STDERR.0000
