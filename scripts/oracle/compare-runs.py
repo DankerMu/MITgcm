@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """compare-runs.py — compare: a candidate run directory reproduces the reference.
 
-usage: compare-runs.py {single|mpi} <reference-run-dir> <candidate-run-dir>
+usage: compare-runs.py {single|mpi|mth} <reference-run-dir> <candidate-run-dir>
 
 Compare regular files by relative path and byte content. In standard output
 and error, compare every line except for timing and build identity values.
@@ -18,7 +18,7 @@ import sys
 import warnings
 
 STDOUT_NAME = "output.txt"
-MONITOR_FILE = {"single": STDOUT_NAME, "mpi": "STDOUT.0000"}
+MONITOR_FILE = {"single": STDOUT_NAME, "mpi": "STDOUT.0000", "mth": STDOUT_NAME}
 MONITOR_TAG = b"%MON"
 STATE_SUFFIXES = (".data", ".meta", ".nc")
 # Checkout metadata and the harness's own preparation log are not model output.
@@ -304,7 +304,7 @@ def compare_runs(ref_dir, cand_dir, monitor):
 
 def main(argv):
     if len(argv) != 4:
-        return fail_usage("usage: compare-runs.py {single|mpi} <reference-run-dir> <candidate-run-dir>")
+        return fail_usage("usage: compare-runs.py {single|mpi|mth} <reference-run-dir> <candidate-run-dir>")
     if argv[1] not in MONITOR_FILE:
         return fail_usage(f"unsupported run mode: {argv[1]}")
     try:

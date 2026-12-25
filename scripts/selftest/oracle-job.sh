@@ -77,6 +77,9 @@ STUB
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
 if [ -f ../code/inspect-inputs ]; then echo "${PWD##*/}" >> "$JOB_BUILDS.runs"; fi
+if [ -f ../code/inspect-threads ]; then
+  echo "${OMP_NUM_THREADS-unset} $(readlink eedata) $(head -1 eedata)" >> "$JOB_BUILDS.threads"
+fi
 [ "$(cat data.exch2)" = "${JOB_EXCH2:-${JOB_INPUT:-single}}" ] || exit 20
 if [ "${JOB_INPUT:-}" = mpi ]; then
   echo "worker $JOB_RANK"
@@ -214,9 +217,11 @@ commit_job() {
 }
 commit_job pin
 job_pin=$job_sha
-# candidate_job BRANCH FILE LINE... — the pin with FILE, under exp1/, holding LINEs.
+# candidate_job BRANCH FILE LINE... — the selected base (default pin)
+# with FILE, under exp1/, holding LINEs.
+job_base=pin
 candidate_job() {
-  job_git checkout --quiet pin
+  job_git checkout --quiet "$job_base"
   printf '%s\n' "${@:3}" > "$job_exp/$2"
   [ "${2##*/}" != prepare_run ] || chmod +x "$job_exp/$2"
   commit_job "$1"
@@ -256,13 +261,14 @@ fresh_job() {
 }
 
 job_comparator="$fx/scripts/oracle/compare-runs.py"
+job_input=input
 job_runmode=single
 # prepare_job DIR EXP PIN CAND... — the first half of submit_job.
 prepare_job() {
-  job_out="$1/jobs/$2/input/$job_runmode/$4"
+  job_out="$1/jobs/$2/$job_input/$job_runmode/$4"
   job_record=verdict
   if [ "${7-}" = ref ]; then
-    job_out="$1/references/$2/input/$job_runmode/$3"
+    job_out="$1/references/$2/$job_input/$job_runmode/$3"
     job_record=preparation
   fi
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
@@ -282,7 +288,7 @@ prepare_job() {
 # arguments. /bin/bash is what its first line names: 3.2 on macOS.
 submit_job() {
   prepare_job "$@" || return 125
-  (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@" input "$job_runmode")
+  (cd "$1" && env PATH="$job_tools:$PATH" /bin/bash "$fx/scripts/oracle/job.sh" "$@" "$job_input" "$job_runmode")
 }
 
 # start_job EXP CAND — a compare job in the background; the execs make $! the
