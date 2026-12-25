@@ -108,6 +108,8 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
 
+mth_stack=400M # Upstream worker stack recommendation after a SIGSEGV in tutorial_plume_on_slope.
+
 # fingerprint — what a cached reference is valid for.
 fingerprint() {
   gfortran --version | head -1
@@ -126,6 +128,8 @@ fingerprint() {
     echo "MPI version: $mpi_version"
     echo "MPI wrappers: project settings" # earlier builds could inherit site compiler and link flags
     echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
+  elif [ "$RUNMODE" = mth ]; then
+    echo "OMP_STACKSIZE=$mth_stack"
   fi
 }
 
@@ -147,25 +151,64 @@ mpi_ranks() (
     }'
 )
 
-# An alternate needs both directories, even if the reference is cached.
-# Check the exact Git paths before building either side, including on a
-# case-insensitive filesystem. A same-named blob is not a directory.
+# Check exact Git paths even on a case-insensitive filesystem and cache hits.
+# testreport requires the main eedata.mth even when the alternate supplies its own.
 check_inputs() {
-  local dir
+  local dir mode
   for dir in "${input_dirs[@]}"; do
     [ "$(git --git-dir="$DIR/repo.git" cat-file -t "$1:verification/$EXP/$dir" 2>/dev/null)" = tree ] ||
       give_up "missing input directory $dir at $1"
+    if [ "$RUNMODE" = mth ]; then
+      mode=$(git --git-dir="$DIR/repo.git" ls-tree "$1" -- "verification/$EXP/$dir/eedata.mth") &&
+        [[ $mode = 100???\ blob\ * ]] || give_up "missing $dir/eedata.mth at $1"
+    fi
   done
+}
+
+# As in testreport, nTx and nTy each occupy their own line. Require both
+# positive integer settings so OpenMP never guesses a team size.
+thread_count() {
+  LC_ALL=C awk '
+    {
+      line = tolower($0)
+      sub(/!.*/, "", line)
+      if (line !~ /^[[:space:]]*nt[xy][[:space:]]*=/) next
+      axis = (line ~ /ntx/) ? "x" : "y"
+      sub(/^[^=]*=[[:space:]]*/, "", line)
+      if (line !~ /^[0-9]+[[:space:]]*,?[[:space:]]*$/ || ++seen[axis] != 1) exit 1
+      n[axis] = line + 0
+    }
+    END {
+      threads = n["x"] * n["y"]
+      if (threads < 1 || threads > 2147483647) exit 1 # OpenMP team size must fit a signed int
+      printf "%d\n", threads
+    }' "$1"
+}
+
+# export_tree DEST SHA [PATH...] — validate the exported inputs too. A tracked
+# eedata.mth can be absent from the archive due to export-ignore.
+export_tree() {
+  local src=$1 rev=$2 dir file statuses
+  shift 2
+  mkdir "$src" || return 1
+  # -m: with commit times, a node whose clock is behind would see future sources.
+  git --git-dir="$DIR/repo.git" archive "$rev" "$@" | tar -xmf - -C "$src"
+  statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
+  [ "${statuses[*]}" = "0 0" ] || return 1
+  if [ "$RUNMODE" = mth ]; then
+    for dir in "${input_dirs[@]}"; do
+      file="$src/verification/$EXP/$dir/eedata.mth"
+      [ -f "$file" ] && [ -r "$file" ] && [ ! -L "$file" ] || give_up "missing $dir/eedata.mth at $rev"
+    done
+    thread_count "$src/verification/$EXP/${input_dirs[0]}/eedata.mth" > /dev/null ||
+      give_up "invalid ${input_dirs[0]}/eedata.mth at $rev"
+  fi
 }
 
 # checkout ROLE SHA — export the tree of SHA to $work/ROLE.
 checkout() {
-  src="$work/$1"
-  mkdir "$src" || return 1
-  # -m: with commit times, a node whose clock is behind would see future sources.
-  git --git-dir="$DIR/repo.git" archive "$2" | tar -xmf - -C "$src"
-  statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
-  [ "${statuses[*]}" = "0 0" ] || return 1
+  local src="$work/$1"
+  export_tree "$src" "$2" || return 1
   if [ ! -d "$src/verification/$EXP/code" ] || [ ! -d "$src/verification/$EXP/input" ]; then
     echo "oracle: experiment \"$EXP\" has no code/ and input/ directory at $2" >&2
     return 1
@@ -227,6 +270,8 @@ build_and_run() {
       done
       mods="../mpi-mods ../code"
       flags="-mpi $flags"
+    elif [ "$RUNMODE" = mth ]; then
+      flags="-omp $flags"
     fi
     # genmake2 deletes and recreates its own genmake.log during startup.
     ../../../tools/genmake2 "-mods=$mods" "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.out 2>&1
@@ -263,6 +308,8 @@ build_and_run() {
         name=${f##*/}
         ln -s "$f" "./${name%.mpi}" || exit 1
       done
+    elif [ "$RUNMODE" = mth ]; then
+      ln -s "../${input_dirs[0]}/eedata.mth" eedata || exit 1
     fi
     # As in testreport's linkdata, later directories only fill gaps.
     # prepare_run is selected by this same precedence, including a no-op.
@@ -276,6 +323,18 @@ build_and_run() {
     done
     if [ -x ./prepare_run ]; then
       ./prepare_run > prepare_run.log 2>&1 || exit 2
+    fi
+    if [ "$RUNMODE" = mth ]; then
+      # Check the link after preparation and use the file the model will read.
+      f="../${input_dirs[0]}/eedata.mth"
+      if [ "$(readlink eedata)" != "$f" ] || [ ! -f "$f" ] || [ -L "$f" ] ||
+          ! OMP_NUM_THREADS=$(thread_count eedata); then
+        echo "oracle: unexpected eedata for mth" >&2
+        exit 1
+      fi
+      export OMP_NUM_THREADS
+      export OMP_STACKSIZE="$mth_stack"
+      echo "oracle: ${1##*/} mth OMP_NUM_THREADS=$OMP_NUM_THREADS OMP_STACKSIZE=$OMP_STACKSIZE"
     fi
     ulimit -s unlimited 2>/dev/null
     if [ "$RUNMODE" = mpi ]; then
@@ -340,12 +399,14 @@ run_path="verification/$EXP/run"
 if [ "$INPUT" != input ]; then
   input_dirs=("input.$INPUT" input)
   run_path="verification/$EXP/tr_run.$INPUT"
+fi
+if [ "$INPUT" != input ] || [ "$RUNMODE" = mth ]; then
   check_inputs "$PIN"
   if [ "$MODE" = compare ]; then check_inputs "$CAND"; fi
 fi
 ref_ranks=1 cand_ranks=1
 case "$RUNMODE" in
-  single) ;;
+  single | mth) ;;
   mpi)
     ref_ranks=$(mpi_ranks "$PIN") || give_up "missing or invalid code/SIZE.h_mpi at $PIN"
     if [ "$MODE" = compare ]; then
@@ -384,6 +445,13 @@ if [ "$MODE" = compare ]; then
   checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
 fi
 if [ -d "$entry" ]; then
+  if [ "$RUNMODE" = mth ]; then
+    # A cache hit skips the reference checkout, but still needs valid inputs.
+    thread_paths=()
+    for dir in "${input_dirs[@]}"; do thread_paths+=("verification/$EXP/$dir/eedata.mth"); done
+    export_tree "$work/thread-inputs" "$PIN" "${thread_paths[@]}" ||
+      give_up "could not export eedata.mth at $PIN"
+  fi
   echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
 else
   checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"

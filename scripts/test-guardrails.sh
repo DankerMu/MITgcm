@@ -287,11 +287,14 @@ make_run "$tmp/cand" 2
 expect_exact "compare: mode required" 2 "usage: compare-runs.py" $compare "$tmp/ref" "$tmp/cand"
 expect_exact "compare: unknown mode" 2 "unsupported run mode" $compare other "$tmp/ref" "$tmp/cand"
 expect_compare "identical state, different timing lines" 0 "=compare: 2 monitor lines and 4 files identical."
+expect_exact "compare: mth reads output.txt" 0 "=compare: 2 monitor lines and 4 files identical." \
+  $compare mth "$tmp/ref" "$tmp/cand"
 ln -s "$tmp/ref" "$tmp/run-link"
 expect_exact "compare: run root must be a directory" 2 "not a run directory" $compare single "$tmp/run-link" "$tmp/cand"
 
 sed 's/1.2345678901234E-01$/1.2345678901235E-01/' "$tmp/ref/output.txt" > "$tmp/cand/output.txt"
 expect_compare "last digit of a monitor line" 1 "output.txt  line 2 differs"
+expect_exact "compare: mth monitor difference" 1 "output.txt  line 2 differs" $compare mth "$tmp/ref" "$tmp/cand"
 cp "$tmp/ref/output.txt" "$tmp/cand/output.txt"
 echo "%MON extra" >> "$tmp/cand/output.txt"
 expect_compare "additional monitor line" 1 "output.txt  line 5 differs: expected <EOF>, got b'%MON extra"
@@ -304,6 +307,7 @@ rm -rf "$tmp/cand" && make_run "$tmp/cand" 2
 
 printf 'STATEBYTES-0123456780' > "$tmp/cand/Eta.0000000010.001.001.data"
 expect_compare "one byte of a state file" 1 "Eta.0000000010.001.001.data  file differs byte-for-byte"
+expect_exact "compare: mth state difference" 1 "file differs byte-for-byte" $compare mth "$tmp/ref" "$tmp/cand"
 rm -rf "$tmp/cand" && make_run "$tmp/cand" 2
 
 rm -f "$tmp/cand/Eta.0000000010.001.001.meta"
@@ -377,11 +381,16 @@ expect_compare "symlinked candidate output" 1 "output.txt  file missing from the
 rm "$tmp/cand/output.txt"
 mv "$tmp/ref/output.txt" "$tmp/cand/output.txt"
 expect_compare "missing reference output" 2 "reference run has no output.txt"
+expect_exact "compare: mth needs output.txt" 2 "reference run has no output.txt" $compare mth "$tmp/ref" "$tmp/cand"
 ln -s "$tmp/cand/output.txt" "$tmp/ref/output.txt"
 expect_compare "symlinked reference output" 2 "reference run has no output.txt"
 rm "$tmp/ref/output.txt"
 grep -v '%MON' "$tmp/cand/output.txt" > "$tmp/ref/output.txt"
 expect_compare "reference without monitor lines" 2 "nothing would be compared"
+cp "$tmp/cand/output.txt" "$tmp/ref/STDOUT.0000"
+expect_exact "compare: mth ignores rank zero as a monitor source" 2 'reference output.txt has no "%MON"' \
+  $compare mth "$tmp/ref" "$tmp/cand"
+rm "$tmp/ref/STDOUT.0000"
 cp "$tmp/cand/output.txt" "$tmp/ref/output.txt"
 rm "$tmp/"{ref,cand}/*.{data,meta}
 touch "$tmp/"{ref,cand}/{.gitignore,diagnostic}
@@ -766,6 +775,7 @@ rm -f .hpc.names
 
 # ── Oracle job on stub tools ───────────────────────────────────
 . "$repo_root/scripts/selftest/oracle-job.sh" || { echo "FATAL: the oracle job cases did not run" >&2; exit 1; }
+. "$repo_root/scripts/selftest/oracle-mth.sh" || { echo "FATAL: the OpenMP cases did not run" >&2; exit 1; }
 . "$repo_root/scripts/selftest/oracle-mpi.sh" || { echo "FATAL: the MPI cases did not run" >&2; exit 1; }
 . "$repo_root/scripts/selftest/oracle-case.sh" || { echo "FATAL: the oracle command cases did not run" >&2; exit 1; }
 

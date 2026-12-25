@@ -288,6 +288,7 @@ for item_pair in alt/single input/mth input/unknown; do
   item_id="exp1 input=$item_input runmode=$item_mode"
   item_reason="unsupported input or run mode"
   if [ "$item_input" = alt ]; then item_reason="missing input directory input.alt at $job_pin"; fi
+  if [ "$item_mode" = mth ]; then item_reason="missing input/eedata.mth at $job_pin"; fi
   item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — $item_reason"
   expect_item "unsupported $item_pair" 2 "$item_error" make -s compare EXP=exp1 REV="$job_different" INPUT="$item_input" RUNMODE="$item_mode"
   expect_item "unsupported $item_pair readback" 2 "$item_error" bash "$hpc" result exp1 "$job_different" "$item_input" "$item_mode"
@@ -437,4 +438,13 @@ expect_item "primary missing with no cache" 2 "could not check out the candidate
 expect_accept "no reference cached for absent primary" test ! -d "$item_dir/cache/$job_plain"
 input_candidate=$job_plain
 input_case Fill single single "$fill_sources"
+
+input_pin "$mth_pin"
+mth_result=$(expected_pass exp1 mth 4 Patch "$mth_pin" "$mth_pin")
+expect_item "threaded pin against itself" 0 "$mth_result" make -s compare INPUT=Patch RUNMODE=mth REV="$mth_pin"
+expect_item "threaded reference at that pin" 0 "=oracle: reference for exp1 input=Patch runmode=mth at $mth_pin is ready" \
+  make -s oracle-ref INPUT=Patch RUNMODE=mth
+expect_item "threaded verdict preserved" 0 "$mth_result" make -s compare-result INPUT=Patch RUNMODE=mth REV="$mth_pin"
+expect_item "threaded alternate missing" 2 "input=Patch runmode=mth
+missing input.Patch/eedata.mth at $mth_primary" make -s compare INPUT=Patch RUNMODE=mth REV="$mth_primary"
 cd "$fx" || exit 1
