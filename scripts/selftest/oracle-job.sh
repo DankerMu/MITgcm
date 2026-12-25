@@ -78,7 +78,7 @@ cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
 if [ -f ../code/inspect-inputs ]; then echo "${PWD##*/}" >> "$JOB_BUILDS.runs"; fi
 if [ -f ../code/inspect-threads ]; then
-  echo "${OMP_NUM_THREADS-unset} $(readlink eedata) $(head -1 eedata)" >> "$JOB_BUILDS.threads"
+  echo "${OMP_NUM_THREADS-unset} ${OMP_STACKSIZE-unset} $(readlink eedata) $(head -1 eedata)" >> "$JOB_BUILDS.threads"
 fi
 [ "$(cat data.exch2)" = "${JOB_EXCH2:-${JOB_INPUT:-single}}" ] || exit 20
 if [ "${JOB_INPUT:-}" = mpi ]; then

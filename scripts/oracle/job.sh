@@ -108,6 +108,8 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
 
+mth_stack=400M # Upstream worker stack recommendation after a SIGSEGV in tutorial_plume_on_slope.
+
 # fingerprint — what a cached reference is valid for.
 fingerprint() {
   gfortran --version | head -1
@@ -126,6 +128,8 @@ fingerprint() {
     echo "MPI version: $mpi_version"
     echo "MPI wrappers: project settings" # earlier builds could inherit site compiler and link flags
     echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
+  elif [ "$RUNMODE" = mth ]; then
+    echo "OMP_STACKSIZE=$mth_stack"
   fi
 }
 
@@ -329,7 +333,8 @@ build_and_run() {
         exit 1
       fi
       export OMP_NUM_THREADS
-      echo "oracle: ${1##*/} mth OMP_NUM_THREADS=$OMP_NUM_THREADS"
+      export OMP_STACKSIZE="$mth_stack"
+      echo "oracle: ${1##*/} mth OMP_NUM_THREADS=$OMP_NUM_THREADS OMP_STACKSIZE=$OMP_STACKSIZE"
     fi
     ulimit -s unlimited 2>/dev/null
     if [ "$RUNMODE" = mpi ]; then

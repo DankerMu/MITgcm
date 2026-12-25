@@ -88,7 +88,7 @@ The frozen-path guard keeps the Fortran trees identical to the oracle pin; the f
 All commands route through the root `Makefile`. Add new tools there as targets. Local unit tests and coverage do not build the model. There is no dev server, type-check or local model build target.
 
 ### Environment
-- `RUNMODE=mth` requires `eedata.mth` in both main and selected inputs. The selected file supplies `eedata` and `OMP_NUM_THREADS=nTx*nTy`.
+- `RUNMODE=mth` requires `eedata.mth` in both main and selected inputs. The selected file supplies `eedata` and `OMP_NUM_THREADS=nTx*nTy`. The job sets `OMP_STACKSIZE=400M` for OpenMP workers and includes this value in the reference fingerprint.
 - `CXX` selects the test compiler (default `c++`). `CXXFLAGS` applies to every test compile and link. Linux CI sets `-fopenmp` for both tests and coverage. Use `GCOV` to select a matching coverage reader for gcovr.
 - Copy `.hpc.env.example` to untracked `.hpc.env` for SSH host, work directory and partition. Where MPI support varies, use `git config --local mitgcm.mpiNode <node>` for one tested MPI node. Restore Slurm defaults with `git config --local --unset-all mitgcm.mpiNode`. Never commit host or user names.
 - Code reaches the cluster as commits: `make compare` pushes the commit over SSH into a bare repository there. Uncommitted changes are never verified.

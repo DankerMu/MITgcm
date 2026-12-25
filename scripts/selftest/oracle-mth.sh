@@ -55,11 +55,15 @@ done
 job_git checkout --quiet pin
 fresh_job threads
 
-# mth_job INPUT PIN CAND [MODE] [RUNMODE]. Check both an unset variable and
-# an inherited count, which must be replaced only for mth.
+# mth_job INPUT PIN CAND [MODE] [RUNMODE]. Check unset OpenMP settings and
+# inherited settings, which must be replaced only for mth.
 mth_job() {
-  local OMP_NUM_THREADS
-  if [ "$1" = Patch ]; then export OMP_NUM_THREADS=9; else unset OMP_NUM_THREADS; fi
+  local OMP_NUM_THREADS OMP_STACKSIZE
+  if [ "$1" = Patch ]; then
+    export OMP_NUM_THREADS=9 OMP_STACKSIZE=8M
+  else
+    unset OMP_NUM_THREADS OMP_STACKSIZE
+  fi
   job_input=$1 job_runmode=${5:-mth} \
     submit_job "$job_dir" exp1 "$2" "$3" fixture_a 2 "${4:-compare}" "-ieee"
 }
@@ -93,13 +97,16 @@ expect_job "mth main with ordinary eedata present" 0 PASS "input=input runmode=m
   "compare: 1 monitor lines and 4 files identical." mth_job input "$mth_pin" "$mth_other"
 mth_options='-mods=../code -of=../../../tools/build_options/fixture_a -omp -ieee'
 expect_accept "mth compiler flags on both sides" test "$(cat "$JOB_OPTIONS")" = "$(printf 'options: %s\n' "$mth_options" "$mth_options")"
-expect_accept "mth main launch" test "$(cat "$JOB_BUILDS.threads")" = '2 ../input/eedata.mth # main
-2 ../input/eedata.mth # main'
+expect_accept "mth main launch" test "$(cat "$JOB_BUILDS.threads")" = '2 400M ../input/eedata.mth # main
+2 400M ../input/eedata.mth # main'
+expect_accept "mth worker stack in fingerprint" grep -Fxq 'OMP_STACKSIZE=400M' "$job_dir/cache/$mth_pin"/*/fingerprint
 : > "$JOB_BUILDS.threads"
-expect_job "mth alternate per revision" 0 PASS "input=Patch runmode=mth" "ref cand" "" \
+expect_job "mth alternate per revision" 0 PASS "input=Patch runmode=mth" "ref cand" \
+  "ref mth OMP_NUM_THREADS=6 OMP_STACKSIZE=400M
+cand mth OMP_NUM_THREADS=8 OMP_STACKSIZE=400M" \
   mth_job Patch "$mth_pin" "$mth_other"
-expect_accept "mth alternate launch" test "$(cat "$JOB_BUILDS.threads")" = '6 ../input.Patch/eedata.mth # reference
-8 ../input.Patch/eedata.mth # candidate'
+expect_accept "mth alternate launch" test "$(cat "$JOB_BUILDS.threads")" = '6 400M ../input.Patch/eedata.mth # reference
+8 400M ../input.Patch/eedata.mth # candidate'
 expect_job "mth warm alternate" 0 PASS "files=4" cand "is cached" mth_job Patch "$mth_pin" "$mth_other"
 expect_job "mth warm preparation" 0 ready "exp1/Patch/mth/$mth_pin" "" "is cached" mth_job Patch "$mth_pin" "$mth_pin" ref
 # Even a preexisting output directory must not hide an inapplicable pin.
@@ -114,15 +121,17 @@ mth_missing "warm invalid" Patch 'invalid input.Patch/eedata.mth' "${mth_invalid
 : > "$JOB_BUILDS.threads"
 : > "$JOB_OPTIONS"
 expect_job "mth does not alter single" 0 PASS "runmode=single" "ref cand" "" mth_job Patch "$mth_pin" "$mth_other" compare single
-expect_accept "single still uses the ordinary eedata" test "$(cat "$JOB_BUILDS.threads")" = '9 ../input.Patch/eedata alternate
-9 ../input.Patch/eedata alternate'
+expect_accept "single still uses the ordinary eedata" test "$(cat "$JOB_BUILDS.threads")" = '9 8M ../input.Patch/eedata alternate
+9 8M ../input.Patch/eedata alternate'
+expect_exact "single fingerprint excludes the worker stack" 1 "" \
+  grep -F 'OMP_STACKSIZE=' "$job_dir/cache/$mth_pin"/*/exp1/Patch/single/../../../fingerprint
 mth_regular='options: -mods=../code -of=../../../tools/build_options/fixture_a -ieee'
 expect_accept "single has no OpenMP flag" test "$(cat "$JOB_OPTIONS")" = "$mth_regular
 $mth_regular"
 expect_accept "mth separate cache" grep -Fxq "run mode: mth" "$job_dir/cache/$mth_pin"/*/exp1/input/mth/../../../fingerprint
 : > "$JOB_BUILDS.threads"
 expect_job "mth largest signed thread count" 0 PASS "files=4" cand "" mth_job input "$mth_pin" "$mth_max"
-expect_accept "mth maximum launch" test "$(cat "$JOB_BUILDS.threads")" = '2147483647 ../input/eedata.mth  nTx=2147483647,'
+expect_accept "mth maximum launch" test "$(cat "$JOB_BUILDS.threads")" = '2147483647 400M ../input/eedata.mth  nTx=2147483647,'
 
 # Record the actual argument to the comparator, then invoke it unchanged.
 mth_trace() {
