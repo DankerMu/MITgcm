@@ -76,7 +76,8 @@ STUB
 # subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
-[ "$(cat data.exch2)" = "${JOB_INPUT:-single}" ] || exit 20
+if [ -f ../code/inspect-inputs ]; then echo "${PWD##*/}" >> "$JOB_BUILDS.runs"; fi
+[ "$(cat data.exch2)" = "${JOB_EXCH2:-${JOB_INPUT:-single}}" ] || exit 20
 if [ "${JOB_INPUT:-}" = mpi ]; then
   echo "worker $JOB_RANK"
   case "$JOB_RANK" in
@@ -95,6 +96,15 @@ if [ "${JOB_INPUT:-}" = mpi ]; then
   exec > STDOUT.0000 2> STDERR.0000
 fi
 echo "ran in ${PWD##*/}" # checkout paths differ between jobs
+if [ -f ../code/inspect-inputs ]; then
+  [ ! -L '*' ] || exit 21
+  {
+    echo "${PWD##*/}"
+    for name in data data.pkg data.mnc data.exch2; do
+      echo "$(readlink "$name")=$(cat "$name")"
+    done
+  } >> inputs.log
+fi
 echo "%MON eta_max = $(cat data)"
 [ ! -f prepared.log ] || echo "%MON prepared = $(cat prepared.log)"
 cat data > Eta.0000000010.data
@@ -387,6 +397,8 @@ expect_job "J1 reference built in an empty work directory" 0 ready "$job_ready" 
 expect_accept "job: J1 fingerprint and entry recorded" kept_job 1 exp1/input/single
 expect_accept "job: references checked for disabled packages have a distinct fingerprint" \
   grep -Fxq "genmake2: reject disabled packages" "$job_dir/cache/$job_pin"/*/fingerprint
+expect_accept "job: cached runs require successful preparation" \
+  grep -Fxq 'prepare_run: check exit status' "$job_dir/cache/$job_pin"/*/fingerprint
 expect_job "J2 same fingerprint, reference reused" 0 ready "$job_ready" "" "$job_cached" run_job ref "$job_pin"
 # Each change stays in place for the next case, so every case differs from the
 # recorded fingerprint in one item only.
