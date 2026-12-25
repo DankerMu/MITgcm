@@ -1,4 +1,4 @@
-"""Enumerate comparison cases locally and hand a checked plan to Slurm.
+"""Enumerate comparison cases, hand a checked plan to Slurm and report results.
 
 make sweep-list [REV=<commit>] prints the resolved commit and counts, followed
 by exp, input, run mode (TSV). Keep each experiment's builds together.
@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import os
 import re
+import stat
 import subprocess
 import sys
 from typing import NamedTuple
@@ -129,15 +130,18 @@ def selected_tasks(cases):
     return full, list(tasks.values())
 
 
-def plan(commit, cases, cpus, parallel, hours):
-    if not all(re.fullmatch(r"[1-9][0-9]*", n) for n in (cpus, parallel, hours)):
-        raise ValueError("invalid sweep limits")
+def plan(commit, cases, *limits):
     full, tasks = selected_tasks(cases)
-    minutes = int(hours) * 60 // (full * int(cpus))
-    # Slurm treats time=0 as unlimited. Reject values outside signed 32-bit
-    # option fields and the reserved high UINT16 values for cpus-per-task.
-    if not 1 <= minutes < 2**31 or int(parallel) >= 2**31 or int(cpus) >= 65534:
-        raise ValueError("invalid sweep resources")
+    minutes = "-"  # Reading stored results requires no valid scheduling settings.
+    if limits:
+        cpus, parallel, hours = limits
+        if not all(re.fullmatch(r"[1-9][0-9]*", n) for n in limits):
+            raise ValueError("invalid sweep limits")
+        minutes = int(hours) * 60 // (full * int(cpus))
+        # Slurm treats time=0 as unlimited. Reject values outside signed 32-bit
+        # option fields and the reserved high UINT16 values for cpus-per-task.
+        if not 1 <= minutes < 2**31 or int(parallel) >= 2**31 or int(cpus) >= 65534:
+            raise ValueError("invalid sweep resources")
     mpi = any(case.runmode in ("mpi", "coupled") for task in tasks for case in task)
     manifests = ["".join("\t".join(case) + "\n" for case in task) for task in tasks]
     data = json.dumps(manifests) + "\n"
@@ -145,21 +149,30 @@ def plan(commit, cases, cpus, parallel, hours):
     print(data, end="")
 
 
+def checked_manifests(data, digest):
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("incomplete sweep transfer")
+    return json.loads(data)
+
+
+def case_directory(root, case, commit):
+    exp, name, mode = case
+    directory = root / "jobs" / component(exp) / component(name) / component(mode) / component(commit)
+    if directory.resolve() != directory:
+        raise ValueError("unexpected link in sweep output")
+    return directory
+
+
 def submit(commit, digest, *options):
     """On the login node, stage one immutable manifest per array index."""
     root = Path.cwd()
     batch = Path(__file__).resolve().parent
-    data = sys.stdin.buffer.read()
-    if batch.parent != root / "sweeps" or hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError("incomplete sweep transfer")
+    if batch.parent != root / "sweeps":
+        raise ValueError("invalid batch directory")
+    manifests = checked_manifests(sys.stdin.buffer.read(), digest)
     records = []
-    for index, manifest in enumerate(json.loads(data)):
-        for row in manifest.splitlines():
-            exp, name, mode = row.split("\t")
-            directory = root / "jobs" / component(exp) / component(name) / component(mode) / component(commit)
-            if directory.resolve() != directory:
-                raise ValueError("unexpected link in sweep output")
-            records.append(directory)
+    for index, manifest in enumerate(manifests):
+        records.extend(case_directory(root, row.split("\t"), commit) for row in manifest.splitlines())
         (batch / f"{index}.tsv").write_text(manifest)
     # Withdraw stale evidence before sbatch can launch a task. Roll back
     # partial staging and definite rejection, never an uncertain submission.
@@ -200,10 +213,83 @@ def submit(commit, digest, *options):
     return status if accepted and status in (0, 1) else 2
 
 
+def read_record(path):
+    if not stat.S_ISREG(path.lstat().st_mode) or path.resolve() != path:
+        raise ValueError("invalid sweep record")
+    return path.read_bytes()
+
+
+def verdict(root, case, commit, pin):
+    """Validate both record lines against the requested case, never a readiness file."""
+    exp, name, mode = case
+    identity = f"experiment={exp} input={name} runmode={mode} candidate={commit} pin={pin}"
+    try:
+        path = case_directory(root, case, commit) / "verdict"
+        status, detail, end = read_record(path).decode().split("\n")
+        header, _, reason = detail.partition(" — ")
+        prefix = identity + " files="
+        count = header[len(prefix):]
+        if (not end and header.startswith(prefix) and re.fullmatch(r"[0-9]+|unknown", count)
+                and reason.strip() and reason.isprintable()):
+            if status in ("FAIL", "ERROR"):
+                return status, detail
+            # A PASS requires the comparator's complete conclusion, including the same count.
+            start = f"{exp}: candidate {commit} reproduces pin {pin} — compare: "
+            if (status == "PASS" and re.fullmatch(r"[1-9][0-9]*", count) and
+                    re.fullmatch(re.escape(start) + rf"[1-9][0-9]* monitor lines and {count} files identical\.", reason)):
+                return status, detail
+    except FileNotFoundError:
+        return "ERROR", f"{identity} files=0 — missing verdict"
+    except (OSError, ValueError, RuntimeError):
+        pass  # A broken file or a symlink loop invalidates just this case.
+    return "ERROR", f"{identity} files=0 — invalid verdict"
+
+
+def report_digest(request, report):
+    return hashlib.sha256((request + report).encode()).hexdigest()
+
+
+def summary(directory, commit, pin, digest, request, batch, payload):
+    """One read-only login-node invocation for both sweep and sweep-result."""
+    root = Path(directory).resolve()
+    manifests = checked_manifests((payload + "\n").encode(), digest)
+    if batch and not re.fullmatch(rb"[1-9][0-9]*\n", read_record(root / batch / "job-id")):
+        raise ValueError("no accepted submission")
+    counts = collections.Counter()
+    rows = []
+    for manifest in manifests:
+        for row in manifest.splitlines():
+            status, detail = verdict(root, Case(*row.split("\t")), commit, pin)
+            counts[status] += 1
+            rows.append(f"oracle: {status} — {detail}")
+    if not rows:
+        raise ValueError("empty sweep")
+    rows.append(f"sweep: candidate={commit} experiments={len(manifests)} cases={len(rows)} "
+                f"PASS={counts['PASS']} FAIL={counts['FAIL']} ERROR={counts['ERROR']}")
+    status = 2 if counts["ERROR"] else int(bool(counts["FAIL"]))
+    # Bind the complete reply, including the exit status, to this invocation.
+    report = json.dumps([status, rows])
+    print(report_digest(request, report), report)
+
+
+def receive(request):
+    digest, _, report = sys.stdin.readline().rstrip("\n").partition(" ")
+    if report_digest(request, report) != digest:
+        raise ValueError("invalid sweep reply")
+    status, rows = json.loads(report)
+    print("\n".join(rows))
+    return status
+
+
 def main():
     try:
+        if sys.argv[1:2] == ["receive"]:
+            return receive(*sys.argv[2:])
         if sys.argv[1:2] == ["submit"]:
             return submit(*sys.argv[2:])
+        if sys.argv[1:2] == ["summary"]:
+            summary(*sys.argv[2:])
+            return 0
         commit, cases = sweep_scope(os.environ.get("REV"))
         if sys.argv[1:2] == ["plan"]:
             plan(commit, cases, *sys.argv[2:])

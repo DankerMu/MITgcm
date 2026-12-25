@@ -37,7 +37,25 @@ if [ "${STUB_ACTION-}" = run ]; then
   for task in 0 1; do
     SLURM_ARRAY_TASK_ID=$task PATH="$STUB_TOOLS:$PATH" /bin/bash "$@" > "$3/$task.log" 2>&1 || exit 7
   done
+elif [ -z "${STUB_ID-}${LATE_DROP-}" ] && [ "${STUB_SBATCH-0}" != 2 ] && [ "${STUB_ACTION-}" != skip ]; then
+  # The large resource fixtures stand in for completed jobs. The two-task
+  # fixture above writes its own records through the real job script.
+  for list in "$3"/*.tsv; do
+    while IFS=$'\t' read -r exp input mode; do
+      directory="$2/jobs/$exp/$input/$mode/$5"
+      mkdir -p "$directory" || exit 9
+      identity="experiment=$exp input=$input runmode=$mode candidate=$5 pin=$4"
+      if [ "${STUB_SBATCH-0}" = 1 ]; then
+        printf 'FAIL\n%s files=0 — the candidate build or run failed\n' "$identity" > "$directory/verdict"
+      else
+        printf 'PASS\n%s files=4 — %s: candidate %s reproduces pin %s — compare: 1 monitor lines and 4 files identical.\n' \
+          "$identity" "$exp" "$5" "$4" > "$directory/verdict"
+      fi
+    done < "$list"
+  done
 fi
+if [ "${STUB_ACTION-}" = no-receipt ]; then rm -f "$3/job-id"; fi
+if [ "${STUB_ACTION-}" = bad-receipt ]; then echo invalid > "$3/job-id"; fi
 exit "${STUB_SBATCH-0}"
 STUB
   chmod +x "$stub/sbatch" || exit 1
@@ -53,7 +71,9 @@ STUB
   sweep_reject "failed NetCDF package" "cannot prepare NetCDF" NC_FAIL=download make -s sweep
   sweep_reject "failed MPI package" "stage Open MPI" MPI_BAD_PAYLOAD=1 make -s sweep
   expect_item "sweep full" 0 "experiments=56 minutes-per-task=40
-=Submitted batch job 4711" MITGCM_HPC_PARTITION=compute make -s sweep
+=Submitted batch job 4711
+=sweep: candidate=$candidate experiments=56 cases=59 PASS=59 FAIL=0 ERROR=0" MITGCM_HPC_PARTITION=compute make -s sweep
+  local full_report=${out#*4711$'\n'}
   expect_exact "sweep: submitted once" 0 "==1" grep -c '^--array=' "$item_calls"
   expect_exact "sweep: full array" 0 "=--array=0-55%8
 =--ntasks=1
@@ -68,6 +88,10 @@ STUB
   expect_exact "sweep: job ID retained" 0 "==4711" cat "$batch/job-id"
   expect_exact "sweep: one list per experiment" 0 "==56" bash -c 'ls "$1"/*.tsv | wc -l | tr -d " "' _ "$batch"
   expect_exact "sweep: plus and dot in name" 0 $'=t.+1\tinput\tsingle\n=t.+1\ttest\tsingle' cat "$batch/55.tsv"
+  touch sweep-result
+  expect_item "full readback without submission" 0 "cases=59 PASS=59 FAIL=0 ERROR=0" make -s sweep-result
+  expect_accept "all rows and totals match on readback" test "$out" = "$full_report"
+  rm sweep-result
 
   local jobs="$item_dir/jobs" stale="$item_dir/jobs/exp2/input/single/$candidate"
   mkdir -p "$stale" "$jobs/t.+1/input/single/$candidate"
@@ -76,6 +100,7 @@ STUB
   expect_item "sweep subset" 0 "experiments=2 minutes-per-task=40
 =Submitted batch job 4711" STUB_ACTION=run STALE_DIR="$stale" STUB_WATCH="$tmp/sent" \
     bash -o pipefail -c 'make -s sweep EXPS="exp2 exp1" | tee "$STUB_WATCH"'
+  local subset_report=${out#*4711$'\n'}
   expect_exact "sweep: subset resources" 0 "=--array=0-1%8
 =--time=40" cat "$item_calls"
   expect_accept "sweep: unique batch" bash -c '[ -d "$1" ] && [ "$1" != "$2" ]' _ "$batch" "$(cat "$job_tools/batch")"
@@ -89,6 +114,7 @@ candidate=$candidate pin=$job_pin" cat "$jobs/t.+1/input/single/$candidate/verdi
 experiment=${pair%/*} input=input runmode=${pair#*/} candidate=$candidate pin=$job_pin" \
       cat "$jobs/${pair%/*}/input/${pair#*/}/$candidate/verdict"
   done
+  . "$repo_root/scripts/selftest/sweep-results.sh" || exit 1
 
   expect_item "sweep historical commit" 0 "experiments=1 minutes-per-task=1125" \
     make -s sweep REV="$job_same" EXPS=exp2
@@ -174,11 +200,20 @@ experiment=${pair%/*} input=input runmode=${pair#*/} candidate=$candidate pin=$j
   expect_item "sweep malformed receipt" 2 "submission failed" STUB_ID=42x STUB_SBATCH=1 bash "$hpc" sweep
   expect_exact "sweep: malformed receipt hides stale files" 0 "==" ls -A "$stale"
   cp "$prior"/* "$stale" || exit 1
-  expect_item "sweep task failure" 1 "=Submitted batch job 4711" STUB_SBATCH=1 EXPS=exp2 bash "$hpc" sweep
-  expect_exact "sweep: accepted failure hides stale files" 0 "==" ls -A "$stale"
+  expect_item "sweep task failure" 1 "=Submitted batch job 4711
+=sweep: candidate=$candidate experiments=1 cases=1 PASS=0 FAIL=1 ERROR=0" STUB_SBATCH=1 EXPS=exp2 bash "$hpc" sweep
+  local failed_report=${out#*4711$'\n'}
+  expect_item "failed submission result" 1 "the candidate build or run failed" EXPS=exp2 bash "$hpc" sweep-result
+  expect_accept "failed submission summary repeats" test "$out" = "$failed_report"
+  expect_exact "sweep: accepted failure replaces stale files" 0 "==verdict" ls -A "$stale"
+  expect_exact "sweep: current verdict replaces old PASS" 0 "=FAIL" head -1 "$stale/verdict"
   expect_accept "sweep: accepted verdict retained" cmp "$prior/verdict" "$(cat "$job_tools/batch")/0.verdict"
   expect_accept "sweep: accepted log retained" cmp "$prior/slurm.log" "$(cat "$job_tools/batch")/0.slurm.log"
-  expect_item "sweep task error" 2 "=Submitted batch job 4711" STUB_SBATCH=2 bash "$hpc" sweep
+  expect_item "sweep task error" 2 "=Submitted batch job 4711
+=sweep: candidate=$candidate experiments=56 cases=59 PASS=0 FAIL=0 ERROR=59" STUB_SBATCH=2 bash "$hpc" sweep
+  failed_report=${out#*4711$'\n'}
+  expect_item "unavailable results" 2 "missing verdict" bash "$hpc" sweep-result
+  expect_accept "unavailable summary repeats" test "$out" = "$failed_report"
   expect_accept "sweep: other candidate unaffected" diff -r "$prior" "$other"
   expect_exact "sweep: readiness unaffected" 0 "==ready" cat "$ready/preparation"
   # Damage only the bytes arriving on the login node, preserving the digest.
@@ -209,6 +244,7 @@ SSH connection dropped" SUBMIT_PYTHON="$(command -v python3)" LATE_DROP=1 make -
   rm "$stub/python3" || exit 1
   mkdir -p "$tmp/not-jobs/input/single/$candidate"
   echo keep > "$tmp/not-jobs/input/single/$candidate/verdict"
+  if [ -d "$jobs/51" ]; then mv "$jobs/51" "$tmp/original-51" || exit 1; fi
   ln -s "$tmp/not-jobs" "$jobs/51" || exit 1
   sweep_reject "linked result" "submission failed" make -s sweep
   if [ "$(cat "$tmp/not-jobs/input/single/$candidate/verdict")" != keep ]; then
