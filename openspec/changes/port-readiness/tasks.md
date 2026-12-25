@@ -123,10 +123,10 @@ Minimal mergeable slice: atomic - 构建选项、`eedata` 和线程数同时到�
 
 ## 11. 判定器：耦合实验
 
-- [ ] 11.1 `job.sh` 的构建与启动：`EXP=cpl_aim+ocn` 时按三个构建目录各自的 `genmake_local` 构建耦合器、海洋、大气，三个构建目录的 `genmake.out` 各用任务 6.1 的同一段检查查一次，任一组件关包或文件不存在即该侧构建失败；运行目录的布局沿用 `tools/run_cpl_test`；一条 `mpirun` 各启动一个进程，它的标准输出与标准错误重定向到 `output.txt` 与 `stderr.txt`；备用输入集 `icedyn`；不指定 `RUNMODE` 时运行方式取 `coupled`，指定其它运行方式时结论 `ERROR`。验证：夹具用例“三个可执行文件在同一次启动里”“三个组件的输出都参与比对”“不指定 `RUNMODE` 时结论行的运行方式为 `coupled`”“`RUNMODE=single` 得 `ERROR`”“任一组件在参考侧关包得 `ERROR`、在候选侧关包得 `FAIL`，都指出包名”通过
-- [ ] 11.2 耦合下的正常结束与监视统计量判据：`job.sh` 要求 `mpirun` 的退出状态为 0 且海洋、大气各自的 `STDOUT.0000` 有正常结束消息，不要求耦合器有；`compare-runs.py` 在运行方式为 `coupled` 时要求海洋、大气各自的 `STDOUT.0000` 都有 `%MON` 行。验证：夹具用例“大气的 `STDOUT.0000` 没有结束消息得 `FAIL`”“`mpirun` 返回非零得 `FAIL`”“耦合器的输出里没有结束消息仍算正常结束”“参考里大气没有 `%MON` 行得退出码 2 并指出组件”通过
-- [ ] 11.3 集群证据：`make compare EXP=cpl_aim+ocn`、`make compare EXP=cpl_aim+ocn INPUT=icedyn` 与 `make compare EXP=cpl_aim+ocn REV=<锁定版本>` 结论都是 `PASS`
-- [ ] 11.4 `CONTEXT.md` 的范围不变量注明耦合器可执行文件保持纯 Fortran。验证：`make check` 通过
+- [x] 11.1 `job.sh` 的构建与启动：`EXP=cpl_aim+ocn` 时按三个构建目录各自的 `genmake_local` 构建耦合器、海洋、大气，三个构建目录的 `genmake.out` 各用任务 6.1 的同一段检查查一次，任一组件关包或文件不存在即该侧构建失败；运行目录的布局沿用 `tools/run_cpl_test`；一条 `mpirun` 各启动一个进程，它的标准输出与标准错误重定向到 `output.txt` 与 `stderr.txt`；备用输入集 `icedyn`；不指定 `RUNMODE` 时运行方式取 `coupled`，指定其它运行方式时结论 `ERROR`。验证：夹具用例“三个可执行文件在同一次启动里”“三个组件的输出都参与比对”“不指定 `RUNMODE` 时结论行的运行方式为 `coupled`”“`RUNMODE=single` 得 `ERROR`”“任一组件在参考侧关包得 `ERROR`、在候选侧关包得 `FAIL`，都指出包名”通过
+- [x] 11.2 耦合下的正常结束与监视统计量判据：`job.sh` 要求 `mpirun` 的退出状态为 0 且海洋、大气各自的 `STDOUT.0000` 有正常结束消息，不要求耦合器有；`compare-runs.py` 在运行方式为 `coupled` 时要求海洋、大气各自的 `STDOUT.0000` 都有 `%MON` 行。验证：夹具用例“大气的 `STDOUT.0000` 没有结束消息得 `FAIL`”“`mpirun` 返回非零得 `FAIL`”“耦合器的输出里没有结束消息仍算正常结束”“参考里大气没有 `%MON` 行得退出码 2 并指出组件”通过
+- [x] 11.3 集群证据：`make compare EXP=cpl_aim+ocn`、`make compare EXP=cpl_aim+ocn INPUT=icedyn` 与 `make compare EXP=cpl_aim+ocn REV=<锁定版本>` 结论都是 `PASS`
+- [x] 11.4 `CONTEXT.md` 的范围不变量注明耦合器可执行文件保持纯 Fortran。验证：`make check` 通过
 
 Suggested fixture level: expanded - 新增多可执行文件的构建与启动路径
 Minimal mergeable slice: atomic - 三个可执行文件在同一次启动里才构成一次耦合运行，结束判据必须同时到位，否则一个没跑完的组件会被放过

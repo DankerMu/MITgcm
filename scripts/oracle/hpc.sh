@@ -44,8 +44,8 @@ die() {
 
 mode="${1:-}"
 case "$mode" in
-  ref) input=${3:-input} runmode=${4:-single} ;;
-  compare | result) input=${4:-input} runmode=${5:-single} ;;
+  ref) input=${3:-input} runmode=${4-} ;;
+  compare | result) input=${4:-input} runmode=${5-} ;;
   *) die "usage: hpc.sh {ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]} [INPUT] [RUNMODE]" ;;
 esac
 
@@ -75,6 +75,15 @@ exp="${2:-}"
 if [ -z "$exp" ]; then
   exp=$(constraint refactor_contract.oracle.smoke_experiment) || exit 2
 fi
+if [ "$exp" = cpl_aim+ocn ]; then
+  runmode=${runmode:-coupled}
+  code=code_cpl
+  mpi_mode=coupled
+else
+  runmode=${runmode:-single}
+  code=code
+  mpi_mode=mpi
+fi
 # Each component is a single directory and a literal word in an SSH command.
 check_component() {
   local LC_ALL=C
@@ -92,8 +101,8 @@ else
 fi
 git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null ||
   die "oracle pin \"$pin\" is not in this clone — fetch full history"
-git -C "$ROOT" cat-file -e "$sha:verification/$exp/code" 2>/dev/null ||
-  die "experiment \"$exp\" has no verification/$exp/code at $sha"
+git -C "$ROOT" cat-file -e "$sha:verification/$exp/$code" 2>/dev/null ||
+  die "experiment \"$exp\" has no verification/$exp/$code at $sha"
 
 # ssh's own messages can hold the resolved address, so no call may show them.
 ssh_do() {
@@ -190,7 +199,7 @@ finish() {
   if [ "$mode" = ref ]; then
     [ "$status" != unavailable ] || die "$reference: $detail"
     [ "$data" = "ready"$'\n'"$item/$pin" ] && [ "$1" -eq 0 ] || die "$reference: no valid preparation record; $retry"
-    [ "$runmode" != mpi ] || echo "oracle: project Open MPI $version"
+    [ "$runmode" != "$mpi_mode" ] || echo "oracle: project Open MPI $version"
     echo "oracle: $reference is ready"
     exit 0
   fi
@@ -225,7 +234,7 @@ fi
 # Only literal names from this sinfo call are schedulable, not saved names or
 # the domain-qualified aliases added for redaction. Some nodes lack MPI.
 placement=""
-if [ "$runmode" = mpi ]; then
+if [ "$runmode" = "$mpi_mode" ]; then
   # Keep trailing newlines so a second empty value cannot look like one node.
   selected=$(git -C "$ROOT" config --local --no-includes --get-all mitgcm.mpiNode 2>/dev/null && printf .)
   case $? in
@@ -289,7 +298,7 @@ case "$?:${nc_reply##*$'\n'}" in
   "2:$nc_request published") finish 2 ;;
   *) die "cannot prepare NetCDF Fortran on the login node" ;;
 esac
-if [ "$runmode" = mpi ]; then
+if [ "$runmode" = "$mpi_mode" ]; then
   version=$(constraint refactor_contract.oracle.openmpi_version) || exit 2
   digest=$(constraint refactor_contract.oracle.openmpi_sha256) || exit 2
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $digest =~ ^[0-9a-f]{64}$ ]] || die "invalid Open MPI pin"

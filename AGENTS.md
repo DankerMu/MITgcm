@@ -82,7 +82,7 @@ The frozen-path guard keeps the Fortran trees identical to the oracle pin; the f
 | Static guards / test pairing alone / guard self-test | `make check` / `make test-pairing` / `make test-guardrails` |
 | Run C++ unit tests / measure line coverage | `make test` / `make coverage` |
 | Format / check format / size and complexity / duplicate and dead code | `make fmt` / `make fmt-check` / `make lint` / `make anti-drift` |
-| Prepare the cluster reference without writing a verdict | `make oracle-ref` (all three targets accept `EXP=<experiment> INPUT=<name>` and `RUNMODE` set to `single`, `mpi` or `mth`. Defaults are the smoke experiment, `INPUT=input` and single process. Use `INPUT=roughBot` for `input.roughBot`) |
+| Prepare a reference without a verdict | `make oracle-ref`. All three targets take `EXP` (default smoke), `INPUT` (default `input`, e.g. `roughBot` for `input.roughBot`) and `RUNMODE` (default `single`, also `mpi` or `mth`). `cpl_aim+ocn` defaults to and requires `coupled`. |
 | Compare a commit / read its stored verdict without submitting a job | `make compare` / `make compare-result` (both also accept `REV=<commit>`, default `HEAD`) |
 
 All commands route through the root `Makefile`. Add new tools there as targets. Local unit tests and coverage do not build the model. There is no dev server, type-check or local model build target.
@@ -105,7 +105,7 @@ All commands route through the root `Makefile`. Add new tools there as targets. 
 | Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
 
 - Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`.
-- Compare runs pure Fortran. Alternate inputs fill gaps from `input/` and run only the selected executable `prepare_run`. A reference needs monitor lines in `output.txt` (single or OpenMP) or `STDOUT.0000` (MPI) and at least one `.data`, `.meta` or `.nc` file. No hybrid build exists yet.
+- Compare runs pure Fortran only. Alternates fill gaps from `input/` and run only the selected executable `prepare_run`. References need a `.data`, `.meta` or `.nc` file and monitors in `output.txt` (single or OpenMP) or `STDOUT.0000` (MPI, both ocean and atmosphere when coupled). No hybrid build yet.
 - A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 
 ## Source of Truth & Refactor Contract
@@ -309,7 +309,7 @@ Strictness profile: **L3** (see `constraints.yaml`). Levels: `advice` < `review-
 `constraints.yaml` defines every threshold and pattern above. Change it first and record each rule here. Pending gates in `strictness_profile.downgrades` include release automation (clean cutover) and `make compare` as a required CI check (self-hosted cluster runner).
 
 ### Known blind spots (handed to review)
-- Compare covers only tested inputs and experiments in single, MPI or OpenMP mode. MPI with threads is unsupported. It skips symlinks, counts full stdout and stderr files and compares every line except timing and build identity values in matching fields. All `%MON` lines must match exactly.
+- Compare covers only tested inputs and experiments in single, MPI, OpenMP or coupled mode. MPI with threads is unsupported. It skips symlinks, counts full stdout and stderr files and compares every line except timing and build identity values in matching fields. All `%MON` lines must match exactly.
 - Compare builds with the optfile's optimized flags (owner's choice), not testreport's `-ieee`: a last-digit difference may come from the optimizer.
 - The frozen-path guard checks the original trees. Size counts lines in every `cxx/` file. For `.F` files under `cxx/fortran`, naming checks names and locations, and glue-shadow checks every same-named source and template origin. Glue bodies and correct C++ calls still need review.
 - C++ analysis and formatting select files by `stack.cxx_source_extensions`. Unlisted extensions escape these checks. All `.h` files count as Fortran headers. With no `.cpp` under `cxx/`, clang-tidy reports 0 files even if headers exist.

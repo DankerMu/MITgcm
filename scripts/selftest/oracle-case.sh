@@ -447,4 +447,25 @@ expect_item "threaded reference at that pin" 0 "=oracle: reference for exp1 inpu
 expect_item "threaded verdict preserved" 0 "$mth_result" make -s compare-result INPUT=Patch RUNMODE=mth REV="$mth_pin"
 expect_item "threaded alternate missing" 2 "input=Patch runmode=mth
 missing input.Patch/eedata.mth at $mth_primary" make -s compare INPUT=Patch RUNMODE=mth REV="$mth_primary"
+
+input_pin "$cpl_pin"
+cpl_ok="oracle: PASS — experiment=$cpl input=input runmode=coupled candidate=$cpl_pin pin=$cpl_pin files=16"
+job_git config --local mitgcm.mpiNode qn07
+expect_item "coupled default" 0 "$cpl_ok" STUB_NODE=qn07 make -s compare EXP="$cpl" REV="$cpl_pin"
+expect_item "coupled default reference" 0 "reference for $cpl input=input runmode=coupled at $cpl_pin is ready
+project Open MPI $mpi_version" STUB_NODE=qn07 make -s oracle-ref EXP="$cpl"
+job_git config --local --unset-all mitgcm.mpiNode
+expect_item "coupled explicit readback" 0 "$cpl_ok" make -s compare-result EXP="$cpl" RUNMODE=coupled REV="$cpl_pin"
+expect_item "coupled explicit" 0 "$cpl_ok" make -s compare EXP="$cpl" RUNMODE=coupled REV="$cpl_pin"
+expect_item "coupled alternate" 0 "oracle: PASS — experiment=$cpl input=icedyn runmode=coupled" \
+  make -s compare EXP="$cpl" INPUT=icedyn REV="$cpl_pin"
+for cpl_mode in single mpi mth unknown; do
+  expect_item "reject $cpl_mode for coupled" 2 "oracle: ERROR — experiment=$cpl input=input runmode=$cpl_mode
+$cpl requires coupled mode" make -s compare EXP="$cpl" RUNMODE="$cpl_mode" REV="$cpl_pin"
+done
+expect_item "reject coupled for ordinary" 2 "oracle: ERROR — experiment=exp1 input=input runmode=coupled
+coupled mode requires cpl_aim+ocn" \
+  make -s compare EXP=exp1 RUNMODE=coupled REV="$cpl_pin"
+rewrite_constraint '^    openmpi_sha256: .*$' '    openmpi_sha256: "broken"'
+expect_item "coupled default readback, no deployment" 0 "$cpl_ok" make -s compare-result EXP="$cpl" REV="$cpl_pin"
 cd "$fx" || exit 1

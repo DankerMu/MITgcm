@@ -76,6 +76,7 @@ STUB
 # subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
+if [ -f ./model-coupled ]; then exec /bin/bash ./model-coupled "$0"; fi
 if [ -f ../code/inspect-inputs ]; then echo "${PWD##*/}" >> "$JOB_BUILDS.runs"; fi
 if [ -f ../code/inspect-threads ]; then
   echo "${OMP_NUM_THREADS-unset} ${OMP_STACKSIZE-unset} $(readlink eedata) $(head -1 eedata)" >> "$JOB_BUILDS.threads"
@@ -274,7 +275,7 @@ prepare_job() {
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
   cp "$fx/scripts/oracle/netcdf-fortran.py" "$job_out/" || return 125
   echo "4.6+fixture $nc_dev $nc_lib" > "$job_out/netcdf-fortran.pin"
-  if [ "$job_runmode" = mpi ]; then
+  if [ "$job_runmode" = mpi ] || [ "$job_runmode" = coupled ]; then
     mkdir -p "$1/openmpi"
     cp "$fx/scripts/oracle/openmpi.py" "$job_out/"
     cp "$mpi_tar" "$job_out/source" && mv -f "$job_out/source" "$1/openmpi/$mpi_digest.tar.bz2" || return 125
