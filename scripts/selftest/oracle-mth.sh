@@ -125,6 +125,8 @@ expect_accept "single still uses the ordinary eedata" test "$(cat "$JOB_BUILDS.t
 9 8M ../input.Patch/eedata alternate'
 expect_exact "single fingerprint excludes the worker stack" 1 "" \
   grep -F 'OMP_STACKSIZE=' "$job_dir/cache/$mth_pin"/*/exp1/Patch/single/../../../fingerprint
+expect_exact "single fingerprint excludes LSR ordering" 1 "" \
+  grep -F 'LSR messages:' "$job_dir/cache/$mth_pin"/*/exp1/Patch/single/../../../fingerprint
 mth_regular='options: -mods=../code -of=../../../tools/build_options/fixture_a -ieee'
 expect_accept "single has no OpenMP flag" test "$(cat "$JOB_OPTIONS")" = "$mth_regular
 $mth_regular"
@@ -156,4 +158,119 @@ for mth_failure in late early swapped damaged; do
     mth_job input "$mth_pin" "$mth_failure_sha"
   expect_job "mth $mth_failure reference" 2 ERROR "reference build or run failed" ref "$mth_reason" \
     mth_job input "$mth_failure_sha" "$mth_other"
+done
+
+# Standalone OpenMP callers. Model sources and executables never run here.
+# Like genmake2, use .for if the filesystem treats .F and .f as one file.
+job_git checkout --quiet mth
+echo input > "$job_exp/input/data"
+echo input.Patch > "$job_exp/input.Patch/data"
+printf ' nTx=3,\n nTy=1,\n' > "$job_exp/input.Patch/eedata.mth"
+cat > "$job_exp/code/lsr.mk" <<'MAKE'
+DEFINES = -DFIXTURE $(if $(wildcard ../code/quiet),-DQUIET) $(if $(wildcard ../code/extra),-DEXTRA)
+suffix := $(shell if test -f driver.f; then echo for; else echo f; fi)
+messages: driver.$(suffix) seaice_lsr.$(suffix) lsr.$(suffix)
+	gfortran -fopenmp -fimplicit-none -o $@ $^
+%.$(suffix): %.F
+	cpp -traditional -P $(DEFINES) < $< > $@
+MAKE
+cat > "$job_exp/code/driver.F" <<'FORTRAN'
+      PROGRAM MESSAGES
+      USE omp_lib
+      INTEGER id, i
+      OPEN(27,FILE='STDERR.0000')
+C$OMP PARALLEL PRIVATE(id,i)
+      id = OMP_GET_THREAD_NUM()+1
+      IF (id.EQ.1) CALL PRINT_MESSAGE('solo',27,'R',id)
+C$OMP BARRIER
+      IF (id.EQ.1) CALL SLEEP(1)
+      DO i=1,2
+       CALL seaice_lsr(id)
+       CALL lsr(id)
+      ENDDO
+C$OMP END PARALLEL
+      CLOSE(27)
+      END
+      SUBROUTINE PRINT_MESSAGE(msg,unit,sq,id)
+      CHARACTER*(*) msg,sq
+      INTEGER unit,id
+      WRITE(unit,'(I1,A,A)') id,sq,msg
+      END
+FORTRAN
+for mth_src in seaice_lsr lsr; do
+  {
+    echo "      SUBROUTINE $mth_src(myThid)"
+    cat <<'FORTRAN'
+      INTEGER myThid
+      LOGICAL doIterate4u,doIterate4v
+      doIterate4u=.TRUE.
+      doIterate4v=.FALSE.
+#ifndef FIXTURE
+      STOP 11
+#endif
+#ifdef EXTRA
+      IF (myThid.EQ.1) CALL PRINT_MESSAGE('solo',27,'R',myThid)
+#endif
+#ifndef QUIET
+      IF ( doIterate4u .OR. doIterate4v ) THEN
+        CALL PRINT_MESSAGE( 'warn',27,'R',myThid )
+        CALL PRINT_MESSAGE( '1.25',27,'R',myThid )
+      ENDIF
+#endif
+      END
+FORTRAN
+  } > "$job_exp/code/$mth_src.F"
+done
+commit_job mth-lsr
+mth_lsr=$job_sha
+job_base=mth-lsr candidate_job mth-extra code/extra yes
+mth_extra=$job_sha
+job_base=mth-lsr candidate_job mth-omit-rules code/omit-rules yes
+mth_omit=$job_sha
+job_base=mth-lsr candidate_job mth-quiet code/quiet yes
+mth_quiet=$job_sha
+mth_collisions=()
+for suffix in mk inc; do
+  job_base=mth candidate_job "mth-collision-$suffix" input/prepare_run '#!/bin/sh' \
+    'ln -s "$JOB_BUILDS.untouched" ../../../../cand.'"$suffix"
+  mth_collisions+=("$job_sha")
+done
+job_git checkout --quiet pin
+fresh_job lsr
+mth_expected="$job_root/lsr-lines"
+{
+  echo 1Rsolo
+  for _ in 1 2 3 4; do printf '%s\n' 1Rwarn 2Rwarn 1R1.25 2R1.25; done
+} > "$mth_expected"
+expect_job "mth collective callers" 0 PASS "files=5" "ref cand" "" mth_job input "$mth_lsr" "$mth_lsr"
+expect_accept "mth each warning, value, repeated call and thread in order" \
+  diff "$mth_expected" "$job_dir/cache/$mth_lsr"/*/exp1/input/mth/STDERR.0000
+expect_accept "mth cache excludes unordered builds" \
+  grep -Fxq 'LSR messages: thread order' "$job_dir/cache/$mth_lsr"/*/fingerprint
+expect_job "mth disabled collective diagnostics" 0 PASS "files=5" "ref cand" "" mth_job input "$mth_quiet" "$mth_quiet"
+expect_exact "mth noncollective calls unaffected" 0 "==1Rsolo" cat "$job_dir/cache/$mth_quiet"/*/exp1/input/mth/STDERR.0000
+for bad in "$mth_omit" "$mth_extra"; do
+  expect_job "mth unverified LSR candidate $bad" 1 FAIL "LSR" cand "!compare:" mth_job input "$mth_lsr" "$bad"
+  expect_job "mth unverified LSR reference $bad" 2 ERROR "LSR" ref "!compare:" mth_job input "$bad" "$mth_lsr"
+  expect_accept "mth no unverified reference $bad" test ! -d "$job_dir/cache/$bad"
+done
+for bad in "${mth_collisions[@]}"; do
+  echo untouched > "$JOB_BUILDS.untouched"
+  expect_job "mth LSR rules collision $bad" 1 FAIL "cannot prepare LSR rules" ref "!compare:" \
+    mth_job input "$bad" "$mth_lsr"
+  expect_exact "mth no write through link $bad" 0 "==untouched" cat "$JOB_BUILDS.untouched"
+done
+
+# Give the real comparator corrupt synthetic transcripts without touching the cache.
+mth_left="$job_root/lsr-expected" mth_right="$job_root/lsr-observed"
+mkdir "$mth_left" "$mth_right"
+for side in "$mth_left" "$mth_right"; do
+  echo '%MON stable' > "$side/output.txt"
+  echo state > "$side/state.data"
+done
+cp "$mth_expected" "$mth_left/STDERR.0000"
+for change in '3{h;d;};4G' 3d 4p '2s/1R/2R/' '4s/1.25/1.26/'; do
+  sed "$change" "$mth_expected" > "$mth_right/STDERR.0000" || exit 1
+  expect_exact "mth rejects changed transcript $change" 1 "STDERR.0000  line" \
+    uv run --offline --no-project -- python "$job_comparator" mth "$mth_left" "$mth_right"
 done

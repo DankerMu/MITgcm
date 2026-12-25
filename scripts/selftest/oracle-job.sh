@@ -62,6 +62,12 @@ case "${0##*/} ${1:-}" in
       echo "stub make: broken.F does not compile"
       exit 2
     fi
+    if [ -f ../code/lsr.mk ]; then
+      [ ! -f ../code/omit-rules ] || unset MAKEFILES
+      for src in ../code/*.F; do ln -s "$src" . || exit 2; done
+      # Drop the fake make and compiler for the standalone OpenMP print fixture.
+      PATH=${PATH#*:} make -f ../code/lsr.mk "$@" || exit 2
+    fi
     ln -s "$JOB_MODEL" mitgcmuv
     ;;
   *)
@@ -80,6 +86,10 @@ if [ -f ./model-coupled ]; then exec /bin/bash ./model-coupled "$0"; fi
 if [ -f ../code/inspect-inputs ]; then echo "${PWD##*/}" >> "$JOB_BUILDS.runs"; fi
 if [ -f ../code/inspect-threads ]; then
   echo "${OMP_NUM_THREADS-unset} ${OMP_STACKSIZE-unset} $(readlink eedata) $(head -1 eedata)" >> "$JOB_BUILDS.threads"
+fi
+if [ -x ../build/messages ]; then
+  # A barrier on the single-caller message must fail this test, never hang CI.
+  uv run --offline --no-project -- python -c 'import subprocess; subprocess.run(["../build/messages"], timeout=15, check=True)' || exit 23
 fi
 [ "$(cat data.exch2)" = "${JOB_EXCH2:-${JOB_INPUT:-single}}" ] || exit 20
 if [ "${JOB_INPUT:-}" = mpi ]; then
