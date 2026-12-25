@@ -201,13 +201,14 @@ $remote_names"
 # Run the reader from stdin without installing files. Only a complete JSON
 # reply to this request may reach the user. Ignore login banners.
 sweep_summary() {
-  local request="report-$$-$RANDOM-$RANDOM" reply result lines
+  local request="report-$$-$RANDOM-$RANDOM" reply result lines scope=full
   reply=$(ssh_do "python3 - summary '$remote_dir' '$sha' '$pin' '$checksum' '$request' '$1' '$manifests'" \
     < "$ROOT/scripts/oracle/sweep.py") || die "cannot read sweep results"
   lines=$(python3 "$ROOT/scripts/oracle/sweep.py" receive "$request" 2>/dev/null <<< "${reply##*$'\n'}")
   result=$?
   [[ -n $lines && $result =~ ^[012]$ ]] || die "invalid sweep reply"
-  printf '%s\n' "$lines" | redact || die "cannot redact sweep results"
+  if [ "${EXPS+x}" = x ]; then scope=partial; fi
+  printf 'scope: %s experiments=%s\n%s\n' "$scope" "$tasks" "$lines" | redact || die "cannot redact sweep results"
   exit "$result"
 }
 [ "$mode" != sweep-result ] || sweep_summary ""

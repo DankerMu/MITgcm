@@ -37,7 +37,9 @@ if [ "${STUB_ACTION-}" = run ]; then
   [ ! -e "$STALE_DIR/verdict" ] && [ ! -e "$STALE_DIR/slurm.log" ] || exit 9
   for list in "$3"/*.tsv; do
     task=${list##*/}; task=${task%.tsv}
-    SLURM_ARRAY_TASK_ID=$task PATH="$STUB_TOOLS:$PATH" /bin/bash "$@" > "$3/$task.log" 2>&1 || exit 7
+    if [ "$task" = "${TIMEOUT_INDEX-}" ]; then exit 2; fi
+    SLURM_ARRAY_TASK_ID=$task SLURM_ARRAY_JOB_ID=${TASK_PARENT-${ARRAY_ID-4711}} SLURM_JOB_ID=8123 \
+      PATH="$STUB_TOOLS:$PATH" /bin/bash "$@" > "$3/$task.log" 2>&1 || exit 7
   done
 elif [ -z "${STUB_ID-}${LATE_DROP-}" ] && [ "${STUB_SBATCH-0}" != 2 ] && [ "${STUB_ACTION-}" != skip ]; then
   # The large resource fixtures stand in for completed jobs. The two-task
@@ -99,7 +101,8 @@ STUB
   git config --local mitgcm.mpiNode qn07
   sweep_reject "failed NetCDF package" "cannot prepare NetCDF" NC_FAIL=download make -s sweep
   sweep_reject "failed MPI package" "stage Open MPI" MPI_BAD_PAYLOAD=1 make -s sweep
-  expect_item "sweep full" 0 "experiments=56 minutes-per-task=40
+  expect_item "sweep full" 0 "=scope: full experiments=56
+experiments=56 minutes-per-task=40
 =Submitted batch job 4711
 =sweep: candidate=$candidate experiments=56 cases=59 PASS=59 FAIL=0 ERROR=0" MITGCM_HPC_PARTITION=compute make -s sweep
   local full_report=${out#*4711$'\n'}
@@ -143,6 +146,7 @@ candidate=$candidate pin=$job_pin" cat "$jobs/t.+1/input/single/$candidate/verdi
 experiment=${pair%/*} input=input runmode=${pair#*/} candidate=$candidate pin=$job_pin" \
       cat "$jobs/${pair%/*}/input/${pair#*/}/$candidate/verdict"
   done
+  . "$repo_root/scripts/selftest/sweep-provenance.sh" || exit 1
   . "$repo_root/scripts/selftest/sweep-accounting.sh" || exit 1
   . "$repo_root/scripts/selftest/sweep-results.sh" || exit 1
 

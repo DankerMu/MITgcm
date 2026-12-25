@@ -21,7 +21,8 @@ sweep_accounting() {
   expect_accept "no accounting for single-case history" test ! -s "$job_tools/accounting"
   # The job script can publish a genuine PASS even if the receipt is unreadable.
   local -x STALE_DIR="$serial"
-  local marker uncertain="=task: experiment=exp2 accounting unavailable
+  local marker uncertain="job=unconfirmed
+=task: experiment=exp2 accounting unavailable
 =accounting: tasks=1 core_hours=unavailable
 =sweep: candidate=$rev experiments=1 cases=1 PASS=1 FAIL=0 ERROR=0"
   expect_item "damaged first receipt" 2 "submission failed" EXPS=exp2 STUB_ACTION=run STUB_ID=42x bash "$hpc" sweep
@@ -58,22 +59,22 @@ ROWS
   expect_accept "accounting retries late data" test "$(wc -l < "$job_tools/accounting")" -eq 2
   for i in {2..8}; do
     expected="$expected
-=oracle: ERROR — experiment=exp1 input=$i runmode=mth candidate=$rev pin=$job_pin files=0 — time limit"
+=oracle: ERROR — experiment=exp1 input=$i runmode=mth candidate=$rev pin=$job_pin files=0 — time limit job=517_0"
   done
   expected="$expected
-=oracle: FAIL — experiment=exp1 input=1 runmode=single candidate=$rev pin=$job_pin files=0 — stopped
-=oracle: ERROR — experiment=exp1 input=2 runmode=single candidate=$rev pin=$job_pin files=0 — stopped"
+=oracle: FAIL — experiment=exp1 input=1 runmode=single candidate=$rev pin=$job_pin files=0 — stopped job=unknown
+=oracle: ERROR — experiment=exp1 input=2 runmode=single candidate=$rev pin=$job_pin files=0 — stopped job=unknown"
   expect_accept "accepted task mapping saved" cp "$history" "$tmp/accepted"
   expect_item "time limit applies only to missing records" 2 "$expected" bash "$hpc" sweep-result
   expect_accept "timeout report repeats verbatim" test "$report" = "$out"
   expect_accept "readback leaves history intact" cmp "$history" "$tmp/accepted"
   rm "$jobs/exp2/input/single/$rev/verdict" || exit 1
   expect_item "other task has a separate reason" 2 \
-    "=oracle: ERROR — experiment=exp2 input=input runmode=single candidate=$rev pin=$job_pin files=0 — missing verdict
+    "=oracle: ERROR — experiment=exp2 input=input runmode=single candidate=$rev pin=$job_pin files=0 — missing verdict job=unknown
 =$totals PASS=18 FAIL=1 ERROR=9" bash "$hpc" sweep-result
   echo broken > "$jobs/exp1/2/mth/$rev/verdict"
   expect_item "timeout cannot hide damaged records" 2 \
-    "=oracle: ERROR — experiment=exp1 input=2 runmode=mth candidate=$rev pin=$job_pin files=0 — invalid verdict" \
+    "=oracle: ERROR — experiment=exp1 input=2 runmode=mth candidate=$rev pin=$job_pin files=0 — invalid verdict job=unknown" \
     bash "$hpc" sweep-result
 
   # Resubmit one experiment as task zero under a lower job ID. Only the two

@@ -56,14 +56,28 @@ select_item() {
   esac
 }
 
-# Publish the two lines together so a concurrent reader cannot see half a record.
+# Publish the verdict and its origin in one rename. Single-case readers
+# still consume just the first two lines. Preparation has no job origin.
 publish() {
-  printf '%s\n%s\n' "$1" "$2" > "$JOBDIR/$record.$$" && mv -f "$JOBDIR/$record.$$" "$JOBDIR/$record" || exit 2
+  printf '%s\n' "$@" > "$JOBDIR/$record.$$" && mv -f "$JOBDIR/$record.$$" "$JOBDIR/$record" || exit 2
 }
 files=0 # no comparison attempted yet
 verdict() {
-  local detail="$identity pin=$PIN files=$files — $2"
-  publish "$1" "$detail"
+  local detail="$identity pin=$PIN files=$files — $2" origin="" digest
+  # A task can finish before sbatch returns its receipt. The batch name
+  # disambiguates reused job numbers. Verify the receipt at readback.
+  if [ -n "$batch" ]; then
+    [[ ${SLURM_ARRAY_JOB_ID-} =~ ^([1-9][0-9]*)?$ ]] || exit 2
+    origin="sweep ${batch##*/} ${SLURM_ARRAY_JOB_ID:+${SLURM_ARRAY_JOB_ID}_}$SLURM_ARRAY_TASK_ID"
+  elif [ "$nc_action" != prepare ] && [ -n "${SLURM_JOB_ID-}" ]; then
+    [[ $SLURM_JOB_ID =~ ^[1-9][0-9]*$ ]] || exit 2
+    origin="compare $SLURM_JOB_ID"
+  fi
+  if [ -n "$origin" ]; then
+    digest=$(printf '%s\n' "$1" "$detail" "$origin" |
+      python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') || exit 2
+  fi
+  publish "$1" "$detail" ${origin:+"$digest $origin"}
   echo "oracle: $1 — $detail"
 }
 
