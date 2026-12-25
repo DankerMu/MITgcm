@@ -23,7 +23,7 @@ echo "Account proj-9 on quartz"
 echo "login7" >&2
 if [ -n "${WINNER-}" ]; then echo current > "$WINNER/verdict"; echo latest > "$WINNER/slurm.log"; exit 1; fi
 [ -z "${STUB_REJECT-}" ] || exit "$STUB_REJECT"
-echo "Submitted batch job ${STUB_ID-4711} on cluster quartz"
+echo "Submitted batch job ${STUB_ID-${ARRAY_ID-4711}} on cluster quartz"
 if [ -n "${STUB_WATCH-}" ]; then
   tries=0
   until grep -q 'batch job 4711' "$STUB_WATCH"; do
@@ -54,11 +54,38 @@ elif [ -z "${STUB_ID-}${LATE_DROP-}" ] && [ "${STUB_SBATCH-0}" != 2 ] && [ "${ST
     done < "$list"
   done
 fi
+if [ "${STUB_ACTION-}" = timed ]; then
+  # A timed-out 27-case task published its first twenty records. The other task finished.
+  for input in {2..8}; do rm "$2/jobs/exp1/$input/mth/$5/verdict" || exit 9; done
+  for status in FAIL ERROR; do
+    input=1
+    [ "$status" != ERROR ] || input=2
+    printf '%s\nexperiment=exp1 input=%s runmode=single candidate=%s pin=%s files=0 — stopped\n' \
+      "$status" "$input" "$5" "$4" > "$2/jobs/exp1/$input/single/$5/verdict"
+  done
+  exit 2
+fi
 if [ "${STUB_ACTION-}" = no-receipt ]; then rm -f "$3/job-id"; fi
 if [ "${STUB_ACTION-}" = bad-receipt ]; then echo invalid > "$3/job-id"; fi
 exit "${STUB_SBATCH-0}"
 STUB
-  chmod +x "$stub/sbatch" || exit 1
+  cat > "$stub/sacct" <<'STUB'
+#!/bin/bash
+echo "$*" >> "$STUB_TOOLS/accounting"
+echo "login7 on quartz" >&2
+[ "$*" = "-n -X -P --array -j ${ACCOUNT_IDS-4711} -o JobID,State,ElapsedRaw,AllocCPUS" ] || exit 90
+if [ -n "${ACCOUNT_ROWS-}" ]; then
+  if [ -n "${ACCOUNT_LAG-}" ] && [ ! -e "$ACCOUNT_LAG" ]; then
+    touch "$ACCOUNT_LAG"; echo '517_0|RUNNING|15|1'; exit 0
+  fi
+  cat "$ACCOUNT_ROWS"
+  exit "${ACCOUNT_STATUS-0}"
+fi
+echo '4711_1|COMPLETED|30|2'
+echo '4711_0|COMPLETED|90|4'
+printf '4711_%s|COMPLETED|0|8\n' {2..55}
+STUB
+  chmod +x "$stub/sbatch" "$stub/sacct" || exit 1
   for part in cpl ocn atm; do
     mkdir -p "verification/cpl_aim+ocn/input_$part"{,.icedyn}
     touch "verification/cpl_aim+ocn/input_$part"{,.icedyn}/data
@@ -114,6 +141,7 @@ candidate=$candidate pin=$job_pin" cat "$jobs/t.+1/input/single/$candidate/verdi
 experiment=${pair%/*} input=input runmode=${pair#*/} candidate=$candidate pin=$job_pin" \
       cat "$jobs/${pair%/*}/input/${pair#*/}/$candidate/verdict"
   done
+  . "$repo_root/scripts/selftest/sweep-accounting.sh" || exit 1
   . "$repo_root/scripts/selftest/sweep-results.sh" || exit 1
 
   expect_item "sweep historical commit" 0 "experiments=1 minutes-per-task=1125" \
