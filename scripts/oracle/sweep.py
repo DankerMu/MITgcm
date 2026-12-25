@@ -4,6 +4,7 @@ make sweep-list [REV=<commit>] prints the resolved commit and counts, followed
 by exp, input, run mode (TSV). Keep each experiment's builds together.
 """
 import collections
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -160,25 +161,42 @@ def submit(commit, digest, *options):
                 raise ValueError("unexpected link in sweep output")
             records.append(directory)
         (batch / f"{index}.tsv").write_text(manifest)
-    # Clear selected results even if Slurm never starts a task. Keep other
-    # experiments, candidates and reference preparation records intact.
-    for directory in records:
-        for name in ("verdict", "slurm.log"):
+    # Withdraw stale evidence before sbatch can launch a task. Roll back
+    # partial staging and definite rejection, never an uncertain submission.
+    restore = True
+
+    def release(saved, path):
+        if restore:
             try:
-                (directory / name).unlink()
-            except FileNotFoundError:
-                pass
-    # Keep the ID with the index-to-experiment map even if SSH disconnects
-    # during --wait. Never forward the scheduler banner or account details.
-    accepted = False
-    with subprocess.Popen(["sbatch", *options], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as job:
-        for line in job.stdout:
-            match = re.match(rb"^Submitted batch job ([1-9][0-9]*)(?=\s|$)", line)
-            if match and not accepted:
-                (batch / "job-id").write_bytes(match[1] + b"\n")
-                print(match[0].decode(), flush=True)
-                accepted = True
-        status = job.wait()
+                os.link(saved, path)
+            except FileExistsError:
+                return  # A newer publication wins.
+            saved.unlink()
+
+    with ExitStack() as cleanup:
+        for index, directory in enumerate(records):
+            for name in ("verdict", "slurm.log"):
+                path, saved = directory / name, batch / f"{index}.{name}"
+                if path.is_symlink() or path.is_dir():
+                    raise ValueError("invalid sweep record")
+                try:
+                    path.rename(saved)
+                except FileNotFoundError:
+                    continue
+                cleanup.callback(release, saved, path)
+        # Record the array ID immediately. Never forward the account banner.
+        accepted = announced = False
+        with subprocess.Popen(["sbatch", *options], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as job:
+            restore = False
+            for line in job.stdout:
+                announced |= b"Submitted" in line  # Even a damaged receipt can mean acceptance.
+                match = re.match(rb"^Submitted batch job ([1-9][0-9]*)(?=\s|$)", line)
+                if match and not accepted:
+                    (batch / "job-id").write_bytes(match[1] + b"\n")
+                    print(match[0].decode(), flush=True)
+                    accepted = True
+            status = job.wait()
+            restore = not announced and 0 < status < 128
     return status if accepted and status in (0, 1) else 2
 
 

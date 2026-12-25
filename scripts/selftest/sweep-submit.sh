@@ -21,6 +21,7 @@ while [[ "$1" == --* ]]; do shift; done
 echo "$3" > "$STUB_TOOLS/batch"
 echo "Account proj-9 on quartz"
 echo "login7" >&2
+if [ -n "${WINNER-}" ]; then echo current > "$WINNER/verdict"; echo latest > "$WINNER/slurm.log"; exit 1; fi
 [ -z "${STUB_REJECT-}" ] || exit "$STUB_REJECT"
 echo "Submitted batch job ${STUB_ID-4711} on cluster quartz"
 if [ -n "${STUB_WATCH-}" ]; then
@@ -147,11 +148,39 @@ experiment=${pair%/*} input=input runmode=${pair#*/} candidate=$candidate pin=$j
   sweep_reject "NetCDF preflight" "cannot prepare NetCDF" STUB_DROP='*netcdf-fortran.pin*' make -s sweep
   sweep_reject "MPI upload" "cannot upload Open MPI" STUB_DROP='*openmpi.pin*' make -s sweep
   sweep_reject "lost connection" "SSH connection dropped" STUB_DROP='* submit *' make -s sweep
+  local prior="$tmp/prior" other="$jobs/exp2/input/single/$job_pin" ready="$item_dir/references/exp2/input/single/$job_pin"
+  mkdir -p "$other" "$ready" && echo ready > "$ready/preparation" || exit 1
+  mkdir "$prior" && printf 'PASS\nprevious\n' > "$prior/verdict" && printf 'prior log\000end' > "$prior/slurm.log"
+  cp "$prior"/* "$stale" && cp "$prior"/* "$other" || exit 1
   expect_item "sweep rejected" 2 "submission failed" STUB_REJECT=1 bash "$hpc" sweep
+  expect_accept "sweep: rejected rerun restores both files" diff -r "$prior" "$stale"
+  rm -f "$stale/slurm.log" && mkdir "$stale/slurm.log" || exit 1
+  sweep_reject "partial staging" "submission failed" make -s sweep
+  expect_accept "sweep: partial staging restores verdict" cmp "$prior/verdict" "$stale/verdict"
+  expect_accept "sweep: invalid log left intact" rmdir "$stale/slurm.log"
+  cp "$prior"/* "$stale" || exit 1
+  expect_item "sweep concurrent publication" 2 "submission failed" WINNER="$stale" make -s sweep
+  expect_exact "sweep: keep newer records" 0 "=current
+=latest" cat "$stale/verdict" "$stale/slurm.log"
+  cp "$prior"/* "$stale" || exit 1
+  expect_item "sweep uncertain loss" 2 "submission failed" STUB_REJECT=255 EXPS=exp2 bash "$hpc" sweep
+  expect_exact "sweep: uncertain loss hides stale files" 0 "==" ls -A "$stale"
+  expect_accept "sweep: uncertain verdict retained" cmp "$prior/verdict" "$(cat "$job_tools/batch")/0.verdict"
+  expect_accept "sweep: uncertain log retained" cmp "$prior/slurm.log" "$(cat "$job_tools/batch")/0.slurm.log"
+  cp "$prior"/* "$stale" || exit 1
   expect_item "sweep no ID" 2 "submission failed" STUB_REJECT=0 bash "$hpc" sweep
-  expect_item "sweep malformed receipt" 2 "submission failed" STUB_ID=42x bash "$hpc" sweep
-  expect_item "sweep task failure" 1 "=Submitted batch job 4711" STUB_SBATCH=1 bash "$hpc" sweep
+  expect_exact "sweep: unknown submission hides stale files" 0 "==" ls -A "$stale"
+  cp "$prior"/* "$stale" || exit 1
+  expect_item "sweep malformed receipt" 2 "submission failed" STUB_ID=42x STUB_SBATCH=1 bash "$hpc" sweep
+  expect_exact "sweep: malformed receipt hides stale files" 0 "==" ls -A "$stale"
+  cp "$prior"/* "$stale" || exit 1
+  expect_item "sweep task failure" 1 "=Submitted batch job 4711" STUB_SBATCH=1 EXPS=exp2 bash "$hpc" sweep
+  expect_exact "sweep: accepted failure hides stale files" 0 "==" ls -A "$stale"
+  expect_accept "sweep: accepted verdict retained" cmp "$prior/verdict" "$(cat "$job_tools/batch")/0.verdict"
+  expect_accept "sweep: accepted log retained" cmp "$prior/slurm.log" "$(cat "$job_tools/batch")/0.slurm.log"
   expect_item "sweep task error" 2 "=Submitted batch job 4711" STUB_SBATCH=2 bash "$hpc" sweep
+  expect_accept "sweep: other candidate unaffected" diff -r "$prior" "$other"
+  expect_exact "sweep: readiness unaffected" 0 "==ready" cat "$ready/preparation"
   # Damage only the bytes arriving on the login node, preserving the digest.
   cat > "$stub/python3" <<'STUB'
 #!/bin/bash
@@ -160,6 +189,7 @@ if [ "${2-}" = prepare ] && [ "${1##*/}" = netcdf-fortran.py ] && [ -n "${BAD_IN
   exit 0
 elif [ "${2-}" = submit ]; then
   echo "login7 on quartz"
+  if [ -n "${NO_LAUNCH-}" ]; then PATH=/nonexistent exec "$SUBMIT_PYTHON" "$@"; fi
   if [ -n "${LATE_DROP-}" ]; then "$SUBMIT_PYTHON" "$@"; exit 255; fi
   sed 's/exp1/exp3/g' | "$SUBMIT_PYTHON" "$@"
 else
@@ -169,8 +199,12 @@ STUB
   chmod +x "$stub/python3" || exit 1
   sweep_reject "invalid installer receipt" "cannot prepare NetCDF" \
     SUBMIT_PYTHON="$(command -v python3)" BAD_INSTALL=1 make -s sweep
+  cp "$prior"/* "$stale" || exit 1
+  sweep_reject "cannot start scheduler" "submission failed" NO_LAUNCH=1 SUBMIT_PYTHON="$(command -v python3)" make -s sweep
+  expect_accept "sweep: launch error restores both files" diff -r "$prior" "$stale"
   expect_item "sweep interrupted after acceptance" 2 "=Submitted batch job 4711
 SSH connection dropped" SUBMIT_PYTHON="$(command -v python3)" LATE_DROP=1 make -s sweep
+  expect_exact "sweep: accepted disconnect hides stale files" 0 "==" ls -A "$stale"
   sweep_reject "altered manifest" "submission failed" SUBMIT_PYTHON="$(command -v python3)" make -s sweep
   rm "$stub/python3" || exit 1
   mkdir -p "$tmp/not-jobs/input/single/$candidate"
