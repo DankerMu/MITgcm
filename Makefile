@@ -21,7 +21,7 @@ GITLEAKS := gitleaks git --no-banner --no-color --redact
 .PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
 	private-names-staged frozen glue-shadow glue-shadow-staged baseline \
 	size complexity duplicate-code dead-code static tidy fmt fmt-check secrets secrets-staged \
-	test test-pairing coverage test-guardrails oracle-ref compare compare-result census census-names
+	test test-pairing coverage test-guardrails oracle-ref compare compare-result sweep-list census census-names
 
 # ── Setup ──────────────────────────────────────────────────────
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
@@ -125,7 +125,10 @@ coverage:
 test-guardrails:
 	@bash scripts/test-guardrails.sh
 
-# ── Oracle (runs on the verification cluster) ──────────────────
+# ── Oracle (list locally, build and compare on the cluster) ────
+sweep-list:
+	@uv run --offline --no-project -- python scripts/oracle/sweep.py
+
 oracle-ref:
 	@bash scripts/oracle/hpc.sh ref "$$EXP" "$$INPUT" "$$RUNMODE"
 

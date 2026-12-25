@@ -136,6 +136,7 @@ rewrite_constraint '^    size_violations: .*$' '    size_violations: 0'
 git commit --quiet -am "chore: point the fixture at its own pin" || exit 1
 
 # ── 0. Clean tree, then a clean C++ file ───────────────────────
+. "$repo_root/scripts/selftest/sweep-list.sh" || exit 1
 . "$repo_root/scripts/selftest/missing-keys.sh" || exit 1
 . "$repo_root/scripts/selftest/tidy.sh" || { echo "FATAL: the tidy cases did not run" >&2; exit 1; }
 expect_accept "all guards (clean tree, no C++ yet)" make -s check
