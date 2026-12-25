@@ -75,15 +75,15 @@ The frozen-path guard keeps the Fortran trees identical to the oracle pin; the f
 ## Development Workflow
 
 ### Daily commands
-
 | Task | Command |
 |------|---------|
 | Set up once after cloning | `make setup` enables hooks, disables pushes to upstream, sets the `gh` default to `origin` and checks tools |
 | Static guards / test pairing alone / guard self-test | `make check` / `make test-pairing` / `make test-guardrails`. The self-test needs local `cpp` and `gfortran` with `-fopenmp` for a standalone print fixture. The model stays on the cluster. |
 | Run C++ unit tests / measure line coverage | `make test` / `make coverage` |
 | Format / check format / size and complexity / duplicate and dead code | `make fmt` / `make fmt-check` / `make lint` / `make anti-drift` |
-| Prepare a reference without a verdict | `make oracle-ref`. All three targets take `EXP` (default smoke), `INPUT` (default `input`, e.g. `roughBot` for `input.roughBot`) and `RUNMODE` (default `single`, also `mpi` or `mth`). `cpl_aim+ocn` defaults to and requires `coupled`. |
+| Prepare a reference without a verdict | `make oracle-ref`. All three single-case targets take `EXP` (default smoke), `INPUT` (default `input`, e.g. `roughBot` for `input.roughBot`) and `RUNMODE` (default `single`, also `mpi` or `mth`). `cpl_aim+ocn` defaults to and requires `coupled`. |
 | Compare a commit / read its stored verdict without submitting a job | `make compare` / `make compare-result` (both also accept `REV=<commit>`, default `HEAD`) |
+| Sweep `REV=<commit>` (default `HEAD`) | `make sweep-list` lists all cases locally. `make sweep` submits one task per experiment. `make sweep-result` reads without submission. Use `EXPS="exp1 exp2"` on the last two for partial scope. Omit `EXPS` to reread the same commit for full evidence. |
 
 All commands route through the root `Makefile`. Add new tools there as targets. Local unit tests and coverage do not build the model. There is no dev server, type-check or local model build target.
 
@@ -95,7 +95,6 @@ All commands route through the root `Makefile`. Add new tools there as targets. 
 - Cluster jobs spend the owner's core-hour quota. Run the smoke experiment by default; widen with `EXP=` only when the change calls for it.
 
 ## Verification Matrix
-
 | Surface | Verify with | Command | Evidence required |
 |---------|-------------|---------|-------------------|
 | Fork-owned source | every static guard | `make check` | exit code and each guard's summary line |
@@ -103,10 +102,11 @@ All commands route through the root `Makefile`. Add new tools there as targets. 
 | The guards themselves | dual-assertion self-test on a fixture repo | `make test-guardrails` | per-guard PASS lines, `0 failed` |
 | Fortran behavior of a commit | cluster comparison and readback | `make compare`, `make compare-result` | same `PASS` with experiment, input set, run mode, commit, pin and counts |
 | Reference readiness | cluster build or cache hit | `make oracle-ref` | ready for experiment, input set, run mode and pin, existing verdicts unchanged |
+| Full sweep scope | local enumeration | `make sweep-list` | resolved commit, experiment and case totals, counts by run mode and every experiment/input set/run mode combination in scope |
+| Sweep | Slurm array and readback | `make sweep`, `make sweep-result` | commit, scope, experiment and case totals, latest verdict and job per case, `PASS`/`FAIL`/`ERROR` counts, task states, times and total core-hours. Missing verdicts are `ERROR`. Exit 0 requires all `PASS` and complete accounting. |
 
-- Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`.
+- Every command here resolves to a `Makefile` target and is mirrored in `constraints.yaml` `verification`. A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 - Compare runs pure Fortran only. Alternates fill gaps from `input/` and run only the selected executable `prepare_run`. References need a `.data`, `.meta` or `.nc` file and monitors in `output.txt` (single or OpenMP) or `STDOUT.0000` (MPI, both ocean and atmosphere when coupled). No hybrid build yet.
-- A surface with no command here is review-only, and the PR must say so. Every row needs fresh evidence from the current session.
 
 ## Source of Truth & Refactor Contract
 

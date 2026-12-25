@@ -265,6 +265,21 @@ verification:
       parameters: "EXP=<experiment> INPUT=<input|suffix> RUNMODE=<single|mpi|mth|coupled> (defaults: smoke, input, single except coupled for cpl_aim+ocn)"
       evidence: "ready for experiment, input set, run mode and pin without writing or clearing a verdict"
       required_at: "L3+"
+    sweep_scope:
+      command: "make sweep-list"
+      parameters: "REV=<commit> (default HEAD), always full scope"
+      evidence: "resolved commit, experiment and case totals, counts by run mode and a local list of every case by experiment, input set and run mode without job submission"
+      required_at: "L3+"
+    sweep:
+      command: "make sweep"
+      parameters: 'REV=<commit> (default HEAD), optional EXPS="exp1 exp2" for a partial sweep with the full-scope time limit per task'
+      evidence: "commit, scope, experiment and case counts, each verdict and job, PASS/FAIL/ERROR totals, task states and elapsed times, total core-hours. Success requires all cases to pass and complete task accounting"
+      required_at: "L3+"
+    sweep_readback:
+      command: "make sweep-result"
+      parameters: "same as make sweep. Omit EXPS for full evidence after reruns of the same commit"
+      evidence: "same summary without submitting a job, using each case's latest verdict and job from make sweep or make compare. Missing verdicts count as ERROR"
+      required_at: "L3+"
   enforced_by: "check_rendered_harness.py matrix-to-target check + PR Runtime evidence section"
 
 # ── Exemptions ─────────────────────────────────────────────────
