@@ -185,16 +185,59 @@ thread_count() {
     }' "$1"
 }
 
+# prepare_run can link any sibling input, even in a different experiment.
+# Compare the actual exported tree with its original contents, and re-export
+# only changed input directories. Never descend through a replaced symlink.
+input_changes() {
+  python3 - "$@" <<'PY'
+import hashlib, json, os, pathlib, shutil, sys
+
+def state(p):
+    if p.is_symlink():
+        return os.readlink(p)
+    if p.is_dir():
+        return {c.name: state(c) for c in p.iterdir()}
+    if p.is_file():
+        return [p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest()]
+    return False
+
+src = pathlib.Path(sys.argv[1])
+tree = src / "verification"
+if src.is_symlink() or tree.is_symlink() or any(e.is_symlink() for e in tree.iterdir()):
+    sys.exit("unexpected link above input directories")
+now = {str(p.relative_to(src)): state(p) for e in tree.iterdir() if e.is_dir()
+       for p in e.iterdir() if p.name.startswith("input")}
+if len(sys.argv) == 2:
+    print(json.dumps(now))
+else:
+    old = json.loads(pathlib.Path(sys.argv[2]).read_text())
+    for name in old.keys() | now.keys():
+        if old.get(name) == now.get(name):
+            continue
+        if name in now:
+            p = src / name
+            if p.is_symlink() or not p.is_dir():
+                p.unlink()
+            else:
+                shutil.rmtree(p)
+        if name in old:
+            sys.stdout.buffer.write(os.fsencode(name) + b"\0")
+PY
+}
+
 # export_tree DEST SHA [PATH...] — validate the exported inputs too. A tracked
 # eedata.mth can be absent from the archive due to export-ignore.
 export_tree() {
   local src=$1 rev=$2 dir file statuses
   shift 2
-  mkdir -p "$src" || return 1
-  # -m: with commit times, a node whose clock is behind would see future sources.
-  git --git-dir="$DIR/repo.git" archive "$rev" "$@" | tar -xmf - -C "$src"
-  statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
-  [ "${statuses[*]}" = "0 0" ] || return 1
+  if [ ! -d "$src" ] || [ "$#" -gt 0 ]; then
+    mkdir -p "$src" || return 1
+    # -m: with commit times, a node whose clock is behind would see future sources.
+    git --literal-pathspecs --git-dir="$DIR/repo.git" archive "$rev" -- "$@" | tar -xmf - -C "$src"
+    statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
+    [ "${statuses[*]}" = "0 0" ] || return 1
+    if [ -n "$batch" ] && [ "$#" -eq 0 ]; then input_changes "$src" > "$src.inputs" || return 1; fi
+  fi
   if [ "$RUNMODE" = mth ]; then
     for dir in "${input_dirs[@]}"; do
       file="$src/verification/$EXP/$dir/eedata.mth"
@@ -210,13 +253,9 @@ checkout() {
   local src="$work/$1"
   local exp_dir="$src/verification/$EXP" part dir paths=()
   if [ -d "$src" ]; then
-    # A prepare_run or the model can write through an input symlink. Restore
-    # this case's inputs, leaving the shared build and its sources alone.
-    for dir in "${input_dirs[@]}"; do
-      rm -rf "${exp_dir:?}/${dir:?}" || return 1
-      paths+=("verification/$EXP/$dir")
-    done
-    export_tree "$src" "$2" "${paths[@]}" || return 1
+    input_changes "$src" "$src.inputs" > "$src.paths" || return 1
+    while IFS= read -r -d '' dir; do paths+=("$dir"); done < "$src.paths"
+    export_tree "$src" "$2" ${paths[@]+"${paths[@]}"} || return 1
     # An interrupted coupled run may have left rank directories behind.
     if [ "$RUNMODE" = coupled ]; then rm -rf "$exp_dir"/rank_{0,1,2} || return 1; fi
   elif ! export_tree "$src" "$2"; then

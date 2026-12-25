@@ -19,8 +19,26 @@ if [ ! -f ../build/mpi-build ]; then
 fi
 SH
 chmod +x "$job_exp/input/prepare_run"
+echo initial > "$job_exp/input.1/shared"
+cat > "$job_exp/input.2/prepare_run" <<'SH'
+#!/bin/sh
+set -e
+ln -s ../input.1/shared sibling
+ln -s ../../exp2/input/data external
+test ! -e ../../exp2/input/added
+test ! -L ../input.alias
+cat sibling external > linked.data
+../input/prepare_run
+SH
+chmod +x "$job_exp/input.2/prepare_run"
 commit_job task
 task_pin=$job_sha
+job_base=task candidate_job task-write input.1/prepare_run '#!/bin/sh' \
+  'echo tainted > shared; rm ../../exp2/input/data; touch ../../exp2/input/added' \
+  'ln -s input.1 ../input.alias; exit 1'
+task_write=$job_sha
+job_base=task candidate_job task-link input.1/prepare_run '#!/bin/sh' 'ln -s "${JOB_MODEL%/*}/safe" ../../external; exit 1'
+task_link=$job_sha
 job_base=task candidate_job task-diff input/data changed
 task_diff=$job_sha
 job_base=task candidate_job task-alt input.1/data changed
@@ -165,3 +183,14 @@ task_expect "coupled preparation fails" 1 "$cpl_pin" "$task_coupled" "FAIL PASS"
 printf 'exp1\t1\tsingle\n' > "$task_batch/0.tsv"
 expect_exact "task: zero-based selection" 0 "=oracle: sweep exp1/1/single" task_run "$task_pin" "$task_pin" 0
 expect_accept "task: unselected entries untouched" grep -Fq "pin=$task_broken" "$task_first"
+
+# A failed input can change files that another preparation links by relative path.
+printf 'exp1\t%s\tsingle\n' 1 2 > "$task_list"
+task_expect "cold sibling inputs" 2 "$task_write" "$task_pin" "ERROR PASS" "ref cand"
+expect_exact "task: pristine dependent cache" 0 "=initial
+=1.25" cat "$job_dir/cache/$task_write"/*/exp1/2/single/linked.data
+rm -rf "$job_dir/cache/$task_pin"/*/exp1/2/single
+task_expect "partial sibling inputs" 1 "$task_pin" "$task_write" "FAIL PASS" "cand ref"
+mkdir -p "$job_root/safe/input" && touch "$job_root/safe/input/untouched" || exit 1
+task_expect "reject replaced input parent" 2 "$task_link" "$task_pin" "ERROR ERROR" ref
+expect_accept "task: never clean through a linked parent" test -f "$job_root/safe/input/untouched"
