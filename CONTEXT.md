@@ -33,7 +33,7 @@ Canonical terms and their prohibited aliases live in `openspec/glossary.md`. Rea
 - The Fortran driver is deleted only when every forward experiment in scope passes with the hybrid build, adjoint builds work under the C++ driver, and the owner approves.
 - A source listed in any `*_ad_diff.list` is Kernel: the AD tools need it as Fortran, so it is never ported and never deleted. Parameter reading (`ini_parms.F`, `set_parms.F`, `packages_boot.F`, `eeset_parms.F`) is Kernel by the owner's decision.
 - The program entry is a Fortran `PROGRAM` compiled with the experiment's flags: gfortran applies its run-time options there.
-- Scope is the 55 forward experiments with their secondary input sets and the coupled experiment `cpl_aim+ocn`, run single-process, under MPI and multi-threaded.
+- Scope includes the 55 forward experiments and their secondary inputs in applicable single-process, MPI and OpenMP modes. The coupled experiment `cpl_aim+ocn` runs only in coupled mode. Its coupler executable stays pure Fortran.
 - Until that deletion, the Fortran driver generates the reference output, serves adjoint builds, and may be called and linked by the C++ path where that is reasonable (owner's decision, 2026-12-22).
 
 ## Public Interfaces and Contracts

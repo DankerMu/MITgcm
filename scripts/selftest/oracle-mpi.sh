@@ -16,6 +16,7 @@ if [ "$1" = --version ]; then
   echo "mpirun (Open MPI) $JOB_MPI_VERSION"
   exit 0
 fi
+if [ -f ./launch-coupled ]; then exec /bin/bash ./launch-coupled "$@"; fi
 [ "$1" = --oversubscribe ] && [ "$2" = -np ] && [ -f ../build/mpi-build ] || exit 12
 echo "$3" >> "$JOB_LAUNCHES"
 [ "$3" -le 12 ] || exit 14 # the largest fixture has twelve ranks, even on a broken size check

@@ -123,7 +123,7 @@ fingerprint() {
   echo "NetCDF Fortran: $nc_version $nc_key"
   echo "prepare_run: check exit status" # an older cache could follow failed preparation
   echo "run mode: $RUNMODE"
-  if [ "$RUNMODE" = mpi ]; then
+  if [ "$RUNMODE" = mpi ] || [ "$RUNMODE" = coupled ]; then
     echo "project Open MPI: $mpi_key"
     echo "MPI version: $mpi_version"
     echo "MPI wrappers: project settings" # earlier builds could inherit site compiler and link flags
@@ -209,30 +209,49 @@ export_tree() {
 checkout() {
   local src="$work/$1"
   export_tree "$src" "$2" || return 1
-  if [ ! -d "$src/verification/$EXP/code" ] || [ ! -d "$src/verification/$EXP/input" ]; then
-    echo "oracle: experiment \"$EXP\" has no code/ and input/ directory at $2" >&2
-    return 1
-  fi
-  if [ "$INPUT" != input ]; then
-    [ -d "$src/verification/$EXP/${input_dirs[0]}" ] && mkdir "$src/$run_path" || return 1
+  local exp_dir="$src/verification/$EXP" part dir
+  for part in "${parts[@]}"; do
+    if [ ! -d "$exp_dir/code$part" ] || [ ! -d "$exp_dir/input$part" ]; then
+      echo "oracle: experiment \"$EXP\" has no code$part/ and input$part/ directory at $2" >&2
+      return 1
+    fi
+  done
+  for dir in "${input_dirs[@]}"; do
+    [ -d "$exp_dir/$dir" ] || { echo "oracle: missing exported directory $dir" >&2; return 1; }
+  done
+  if [ "$INPUT" != input ] || [ "$RUNMODE" = coupled ]; then
+    mkdir "$src/$run_path" || return 1
   fi
 }
 
-# MPI forwards worker writes in arrival order. Capture both descriptors before
+# launch_mpi RANKS EXP_DIR RUN — MPI forwards worker writes in arrival order. Capture both descriptors before
 # exec, separately from the launcher and the model's own STDOUT/STDERR files.
-launch_mpi() {
+launch_mpi() (
   mkdir mpi-streams || { echo "oracle: cannot create mpi-streams" >&2; return 1; }
-  # dome uses twelve processes on an eight-core allocation.
-  "$MPI_HOME/bin/mpirun" --oversubscribe -np "$1" /bin/sh -c '
+  local wrapper ranks=$1 run=$3 part
+  wrapper='
     rank=${OMPI_COMM_WORLD_RANK-}
     case "$rank" in ""|*[!0-9]*|0?*) echo "oracle: invalid MPI rank" >&2; exit 1 ;; esac
     [ "$rank" -lt "$1" ] || { echo "oracle: MPI rank out of range" >&2; exit 1; }
-    dir=mpi-streams/$rank
+    dir="$2/mpi-streams/$rank"
     mkdir "$dir" || exit 1
     set -C
-    exec ../build/mitgcmuv > "$dir/output.txt" 2> "$dir/stderr.txt"
-  ' mitgcm-rank "$1"
-}
+    exec "$3" > "$dir/output.txt" 2> "$dir/stderr.txt"
+  '
+  if [ "$RUNMODE" = coupled ]; then
+    # SETDIR uses rank_0, rank_1 and rank_2 relative to the experiment.
+    cd "$2" || exit 1
+    set --
+    for part in "${parts[@]}"; do
+      if [ "$#" -gt 0 ]; then set -- "$@" :; fi
+      set -- "$@" -np 1 /bin/sh -c "$wrapper" mitgcm-rank "$ranks" "$run" "./build$part/mitgcmuv"
+    done
+  else
+    set -- -np "$ranks" /bin/sh -c "$wrapper" mitgcm-rank "$ranks" "$run" ../build/mitgcmuv
+  fi
+  # dome uses twelve processes on an eight-core allocation.
+  "$MPI_HOME/bin/mpirun" --oversubscribe "$@"
+)
 
 # check_packages LOG — genmake2 can remove several requested packages and
 # still exit zero. Return their names on a single line for the stored record.
@@ -253,77 +272,115 @@ check_packages() {
   fi
 }
 
-# build_and_run SRC RANKS — run in-tree, with MPI overrides ahead of the
-# experiment's ordinary code and input files only for MPI builds.
-# Compiler options come from the optfile plus GENMAKE_FLAGS. build_problem
-# carries a configuration failure to both the verdict and preparation paths.
+# build_component ROLE BUILD — check each generator log before make depend.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
-build_and_run() {
-  local exp_dir="$1/verification/$EXP" run="$1/$run_path" ranks="$2" mods=../code flags="$GENMAKE_FLAGS" f name dir
+build_component() {
+  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name
+  if [ "$RUNMODE" = coupled ] && { [ ! -f "$build/genmake_local" ] || [ ! -s "$build/genmake_local" ] ||
+      [ ! -r "$build/genmake_local" ]; }; then
+    build_problem="missing or unreadable genmake_local"
+    return 1
+  fi
   (
-    cd "$exp_dir/build" || exit 1
+    cd "$build" || exit 1
     if [ "$RUNMODE" = mpi ]; then
       mkdir ../mpi-mods || exit 1
       for f in ../code/*_mpi; do
         name=${f##*/}
         [ -f "$f" ] && ln -s "$f" "../mpi-mods/${name%_mpi}" || exit 1
       done
-      mods="../mpi-mods ../code"
+      mods="-mods=../mpi-mods ../code"
+      flags="-mpi $flags"
+    elif [ "$RUNMODE" = coupled ]; then
+      mods="" # genmake_local supplies MODS and the coupler clears STANDARDDIRS.
       flags="-mpi $flags"
     elif [ "$RUNMODE" = mth ]; then
       flags="-omp $flags"
     fi
     # genmake2 deletes and recreates its own genmake.log during startup.
-    ../../../tools/genmake2 "-mods=$mods" "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.out 2>&1
+    ../../../tools/genmake2 ${mods:+"$mods"} "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.out 2>&1
   )
   local genmake_status=$?
-  if ! build_problem=$(check_packages "$exp_dir/build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
-    cd "$exp_dir/build" &&
+  if ! build_problem=$(check_packages "$build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
+    cd "$build" &&
       make depend > depend.log 2>&1 &&
       make "-j$NJOBS" > make.log 2>&1
   ); then
-    echo "oracle: build failed in $exp_dir/build" >&2
+    echo "oracle: build failed in $build" >&2
     if [ -n "$build_problem" ]; then
       echo "  $build_problem" >&2
       # genmake2 keeps the failed NetCDF link probe in its own log.
-      sed -n '/^==> try again with added .*netcdff/,/set HAVE_NETCDF=/p' "$exp_dir/build/genmake.log" \
+      sed -n '/^==> try again with added .*netcdff/,/set HAVE_NETCDF=/p' "$build/genmake.log" \
         2>/dev/null | tail -n 12 | sed 's/^/  /' >&2
     else
-      tail -n 15 "$exp_dir/build/genmake.out" "$exp_dir/build/make.log" 2>/dev/null | sed 's/^/  /' >&2
+      tail -n 15 "$build/genmake.out" "$build/make.log" 2>/dev/null | sed 's/^/  /' >&2
     fi
     return 1
   fi
-  if nm --defined-only "$exp_dir/build/mitgcmuv" 2>/dev/null | awk '
+  if nm --defined-only "$build/mitgcmuv" 2>/dev/null | awk '
     $NF == "mnc_init_" { mnc = 1 }
     $NF == "nf_create_" { netcdf = 1 }
     END { exit !(mnc && netcdf) }'; then
     echo "oracle: ${1##*/} mnc compiled and linked with static NetCDF Fortran $nc_version"
   fi
+}
+
+prepare_inputs() (
+  local dir f name
+  cd "$1" || exit 1
+  shopt -s nullglob # an input directory need not have any visible files
+  if [ "$RUNMODE" = mpi ]; then
+    for f in "../${input_dirs[0]}"/*.mpi; do
+      [ -f "$f" ] || continue
+      name=${f##*/}
+      ln -s "$f" "./${name%.mpi}" || exit 1
+    done
+  elif [ "$RUNMODE" = mth ]; then
+    ln -s "../${input_dirs[0]}/eedata.mth" eedata || exit 1
+  fi
+  # As in testreport's linkdata, later directories only fill gaps.
+  # prepare_run is selected by this same precedence, including a no-op.
+  for dir in "${input_dirs[@]}"; do
+    [ "${dir%%.*}" = "input$2" ] || continue
+    for f in "../$dir"/*; do
+      name=${f##*/}
+      if [ ! -d "$f" ] && [ ! -r "./$name" ]; then
+        ln -s "$f" "./$name" || exit 1
+      fi
+    done
+  done
+  if [ -x ./prepare_run ]; then
+    ./prepare_run > prepare_run.log 2>&1 || exit 2
+  fi
+)
+
+# build_and_run SRC RANKS — parts are in MPI rank order for the coupled case.
+build_and_run() {
+  local exp_dir="$1/verification/$EXP" run="$1/$run_path" ranks=$2 rank part target f name
+  for part in "${parts[@]}"; do
+    build_component "$1" "$exp_dir/build$part" || {
+      if [ -n "$part" ]; then build_problem="${part#_}: ${build_problem:-build failed}"; fi
+      return 1
+    }
+  done
+  for rank in "${!parts[@]}"; do
+    target="$run"
+    if [ "$RUNMODE" = coupled ]; then
+      target="$exp_dir/rank_$rank"
+      mkdir "$target" || return 1
+    fi
+    prepare_inputs "$target" "${parts[rank]}" || {
+      if [ "$?" -eq 2 ]; then
+        build_problem="prepare_run failed"
+        if [ -n "${parts[rank]}" ]; then build_problem="${parts[rank]#_}: $build_problem"; fi
+        echo "oracle: $build_problem in $target" >&2
+        tail -n 10 "$target/prepare_run.log" 2>/dev/null | sed 's/^/  /' >&2
+      fi
+      return 1
+    }
+  done
   (
     cd "$run" || exit 1
-    shopt -s nullglob # an input directory need not have any visible files
-    if [ "$RUNMODE" = mpi ]; then
-      for f in "../${input_dirs[0]}"/*.mpi; do
-        [ -f "$f" ] || continue
-        name=${f##*/}
-        ln -s "$f" "./${name%.mpi}" || exit 1
-      done
-    elif [ "$RUNMODE" = mth ]; then
-      ln -s "../${input_dirs[0]}/eedata.mth" eedata || exit 1
-    fi
-    # As in testreport's linkdata, later directories only fill gaps.
-    # prepare_run is selected by this same precedence, including a no-op.
-    for dir in "${input_dirs[@]}"; do
-      for f in "../$dir"/*; do
-        name=${f##*/}
-        if [ ! -d "$f" ] && [ ! -r "./$name" ]; then
-          ln -s "$f" "./$name" || exit 1
-        fi
-      done
-    done
-    if [ -x ./prepare_run ]; then
-      ./prepare_run > prepare_run.log 2>&1 || exit 2
-    fi
     if [ "$RUNMODE" = mth ]; then
       # Check the link after preparation and use the file the model will read.
       f="../${input_dirs[0]}/eedata.mth"
@@ -337,8 +394,8 @@ build_and_run() {
       echo "oracle: ${1##*/} mth OMP_NUM_THREADS=$OMP_NUM_THREADS OMP_STACKSIZE=$OMP_STACKSIZE"
     fi
     ulimit -s unlimited 2>/dev/null
-    if [ "$RUNMODE" = mpi ]; then
-      launch_mpi "$ranks"
+    if [ "$RUNMODE" = mpi ] || [ "$RUNMODE" = coupled ]; then
+      launch_mpi "$ranks" "$exp_dir" "$run"
     else
       ../build/mitgcmuv
     fi > output.txt 2> stderr.txt
@@ -346,14 +403,23 @@ build_and_run() {
     if [ "$rc" -ne 0 ]; then echo "oracle: $RUNMODE exit $rc" >&2; exit 1; fi
     for ((rank=0; rank<ranks; rank++)); do
       name=output.txt
-      if [ "$RUNMODE" = mpi ]; then
+      if [ "$RUNMODE" = mpi ] || [ "$RUNMODE" = coupled ]; then
         for f in mpi-streams/"$rank"/{output,stderr}.txt; do
           if [ -L mpi-streams ] || [ -L "mpi-streams/$rank" ] || [ -L "$f" ] || [ ! -f "$f" ]; then
             echo "oracle: invalid MPI capture $f" >&2
             exit 1
           fi
         done
-        printf -v name 'STDOUT.%04d' "$rank"
+        if [ "$RUNMODE" = coupled ]; then
+          # Collect only the three output trees, never the builds or inputs.
+          target="$exp_dir/rank_$rank"
+          [ -d "$target" ] && [ ! -L "$target" ] && mv "$target" . ||
+            { echo "oracle: invalid rank_$rank directory" >&2; exit 1; }
+          [ "$rank" -ne 0 ] || continue # the coupler ends at the shared barrier
+          name="rank_$rank/STDOUT.0000"
+        else
+          printf -v name 'STDOUT.%04d' "$rank"
+        fi
       fi
       if [ ! -f "$name" ] || [ -L "$name" ] || ! grep -Fq 'PROGRAM MAIN: Execution ended Normally' "$name"; then
         echo "oracle: no normal end in $name" >&2
@@ -361,14 +427,8 @@ build_and_run() {
       fi
     done
   ) || {
-    if [ "$?" -eq 2 ]; then
-      build_problem="prepare_run failed"
-      echo "oracle: $build_problem in $run" >&2
-      tail -n 10 "$run/prepare_run.log" 2>/dev/null | sed 's/^/  /' >&2
-    else
-      echo "oracle: run did not end normally in $run; last lines of output.txt and stderr.txt:" >&2
-      tail -n 10 "$run/output.txt" "$run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
-    fi
+    echo "oracle: run did not end normally in $run; last lines of output.txt and stderr.txt:" >&2
+    tail -n 10 "$run/output.txt" "$run/stderr.txt" 2>/dev/null | sed 's/^/  /' >&2
     return 1
   }
   local nc_count
@@ -394,23 +454,37 @@ store() {
 }
 
 echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
-input_dirs=(input)
-run_path="verification/$EXP/run"
-if [ "$INPUT" != input ]; then
-  input_dirs=("input.$INPUT" input)
-  run_path="verification/$EXP/tr_run.$INPUT"
+parts=("")
+if [ "$EXP" = cpl_aim+ocn ]; then
+  [ "$RUNMODE" = coupled ] || give_up "cpl_aim+ocn requires coupled mode"
+  parts=(_cpl _ocn _atm)
+elif [ "$RUNMODE" = coupled ]; then
+  give_up "coupled mode requires cpl_aim+ocn"
 fi
-if [ "$INPUT" != input ] || [ "$RUNMODE" = mth ]; then
+input_dirs=()
+run_path="verification/$EXP/run"
+for part in "${parts[@]}"; do
+  if [ "$INPUT" != input ]; then
+    input_dirs+=("input$part.$INPUT")
+    run_path="verification/$EXP/tr_run.$INPUT"
+  fi
+  input_dirs+=("input$part")
+done
+if [ "$INPUT" != input ] || [ "$RUNMODE" = mth ] || [ "$RUNMODE" = coupled ]; then
   check_inputs "$PIN"
   if [ "$MODE" = compare ]; then check_inputs "$CAND"; fi
 fi
 ref_ranks=1 cand_ranks=1
 case "$RUNMODE" in
   single | mth) ;;
-  mpi)
-    ref_ranks=$(mpi_ranks "$PIN") || give_up "missing or invalid code/SIZE.h_mpi at $PIN"
-    if [ "$MODE" = compare ]; then
-      cand_ranks=$(mpi_ranks "$CAND") || give_up "missing or invalid code/SIZE.h_mpi at $CAND"
+  mpi | coupled)
+    if [ "$RUNMODE" = coupled ]; then
+      ref_ranks=${#parts[@]} cand_ranks=${#parts[@]}
+    else
+      ref_ranks=$(mpi_ranks "$PIN") || give_up "missing or invalid code/SIZE.h_mpi at $PIN"
+      if [ "$MODE" = compare ]; then
+        cand_ranks=$(mpi_ranks "$CAND") || give_up "missing or invalid code/SIZE.h_mpi at $CAND"
+      fi
     fi
     read -r mpi_version mpi_digest < "$JOBDIR/openmpi.pin" || give_up "missing Open MPI pin"
     mpi_install=$(python3 "$JOBDIR/openmpi.py" prepare "$DIR" "$NJOBS" 2>/dev/null) ||

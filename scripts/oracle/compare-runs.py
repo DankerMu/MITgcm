@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """compare-runs.py — compare: a candidate run directory reproduces the reference.
 
-usage: compare-runs.py {single|mpi|mth} <reference-run-dir> <candidate-run-dir>
+usage: compare-runs.py {single|mpi|mth|coupled} <reference-run-dir> <candidate-run-dir>
 
 Compare regular files by relative path and byte content. In standard output
 and error, compare every line except for timing and build identity values.
@@ -18,7 +18,10 @@ import sys
 import warnings
 
 STDOUT_NAME = "output.txt"
-MONITOR_FILE = {"single": STDOUT_NAME, "mpi": "STDOUT.0000", "mth": STDOUT_NAME}
+MONITORS = {
+    "single": {STDOUT_NAME: ""}, "mpi": {"STDOUT.0000": ""}, "mth": {STDOUT_NAME: ""},
+    "coupled": {"rank_1/STDOUT.0000": "ocean ", "rank_2/STDOUT.0000": "atmosphere "},
+}
 MONITOR_TAG = b"%MON"
 STATE_SUFFIXES = (".data", ".meta", ".nc")
 # Checkout metadata and the harness's own preparation log are not model output.
@@ -266,15 +269,18 @@ def differences(ref_dir, cand_dir, reference, candidate, paired):
             yield f"{name}  file differs byte-for-byte"
 
 
-def compare_runs(ref_dir, cand_dir, monitor):
+def compare_runs(ref_dir, cand_dir, monitors):
     reference = classify(ref_dir)
     candidate = classify(cand_dir)
-    if monitor not in reference:
-        return fail_usage(f'reference run has no {monitor}: "{ref_dir}"')
-    with open(os.path.join(ref_dir, monitor), "rb") as output:
-        ref_mon = sum(MONITOR_TAG in line for line in output)
-    if not ref_mon:
-        return fail_usage(f'reference {monitor} has no "{MONITOR_TAG.decode()}" lines — nothing would be compared')
+    ref_mon = 0
+    for monitor, component in monitors.items():
+        if monitor not in reference:
+            return fail_usage(f'reference run has no {component}{monitor}: "{ref_dir}"')
+        with open(os.path.join(ref_dir, monitor), "rb") as output:
+            count = sum(MONITOR_TAG in line for line in output)
+        if not count:
+            return fail_usage(f'reference {component}{monitor} has no "{MONITOR_TAG.decode()}" lines — nothing would be compared')
+        ref_mon += count
     if not any(name.endswith(STATE_SUFFIXES) for name in reference):
         return fail_usage("reference run has no .data/.meta/.nc state files — nothing would be compared")
 
@@ -304,11 +310,11 @@ def compare_runs(ref_dir, cand_dir, monitor):
 
 def main(argv):
     if len(argv) != 4:
-        return fail_usage("usage: compare-runs.py {single|mpi|mth} <reference-run-dir> <candidate-run-dir>")
-    if argv[1] not in MONITOR_FILE:
+        return fail_usage("usage: compare-runs.py {single|mpi|mth|coupled} <reference-run-dir> <candidate-run-dir>")
+    if argv[1] not in MONITORS:
         return fail_usage(f"unsupported run mode: {argv[1]}")
     try:
-        return compare_runs(argv[2], argv[3], MONITOR_FILE[argv[1]])
+        return compare_runs(argv[2], argv[3], MONITORS[argv[1]])
     except (OSError, ValueError) as error:
         return fail_usage(str(error))
 
