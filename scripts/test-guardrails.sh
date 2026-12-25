@@ -779,6 +779,7 @@ rm -f .hpc.names
 . "$repo_root/scripts/selftest/oracle-mth.sh" || { echo "FATAL: the OpenMP cases did not run" >&2; exit 1; }
 . "$repo_root/scripts/selftest/oracle-mpi.sh" || { echo "FATAL: the MPI cases did not run" >&2; exit 1; }
 . "$repo_root/scripts/selftest/oracle-coupled.sh" || exit 1
+. "$repo_root/scripts/selftest/sweep-task.sh" || exit 1
 . "$repo_root/scripts/selftest/oracle-case.sh" || { echo "FATAL: the oracle command cases did not run" >&2; exit 1; }
 
 # ── Test pairing ───────────────────────────────────────────────

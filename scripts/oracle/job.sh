@@ -3,6 +3,11 @@
 # then submits the build and run to a compute node via Slurm.
 #
 # usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE [prepare-netcdf]
+#        job.sh DIR BATCH PIN CAND OPTFILE NJOBS sweep GENMAKE_FLAGS
+#   BATCH    absolute submission directory under DIR. Contains the same tools
+#            and pins as a single job, plus SLURM_ARRAY_TASK_ID.tsv per task
+#            (zero-based). One experiment, tab-separated EXP INPUT RUNMODE,
+#            grouped by mode as in sweep-list, without a header.
 #   DIR      oracle work directory on the cluster (layout below)
 #   EXP      experiment name under verification/
 #   PIN      oracle pin: the commit whose pure-Fortran build is the reference
@@ -31,23 +36,25 @@
 #   references/EXP/INPUT/RUNMODE/PIN/ harness, slurm.log and preparation
 set -u
 
-nc_action=check
-if [ "$#" -eq 11 ] && [ "${11}" = prepare-netcdf ]; then
+nc_action=check batch=""
+if [ "$#" -eq 8 ] && [ "$7" = sweep ]; then
+  batch=$2
+elif [ "$#" -eq 11 ] && [ "${11}" = prepare-netcdf ]; then
   nc_action=prepare
 elif [ "$#" -ne 10 ]; then
   echo "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE" >&2
   exit 2
 fi
 DIR=$1 EXP=$2 PIN=$3 CAND=$4 OPTFILE=$5 NJOBS=$6 MODE=$7 GENMAKE_FLAGS=$8
-INPUT=$9 RUNMODE=${10}
-ITEM="$EXP/$INPUT/$RUNMODE"
-identity="experiment=$EXP input=$INPUT runmode=$RUNMODE"
-case "$MODE" in
-  ref) JOBDIR="$DIR/references/$ITEM/$PIN" record=preparation ;;
-  compare) JOBDIR="$DIR/jobs/$ITEM/$CAND" record=verdict; identity="$identity candidate=$CAND" ;;
-  *) echo "oracle: unknown mode \"$MODE\"" >&2; exit 2 ;;
-esac
-[ "$nc_action" = prepare ] || rm -f "$JOBDIR/$record" || exit 2
+select_item() {
+  ITEM="$EXP/$INPUT/$RUNMODE"
+  identity="experiment=$EXP input=$INPUT runmode=$RUNMODE"
+  case "$MODE" in
+    ref) JOBDIR="$DIR/references/$ITEM/$PIN" record=preparation ;;
+    compare) JOBDIR="$DIR/jobs/$ITEM/$CAND" record=verdict; identity="$identity candidate=$CAND" ;;
+    *) echo "oracle: unknown mode \"$MODE\"" >&2; exit 2 ;;
+  esac
+}
 
 # Publish the two lines together so a concurrent reader cannot see half a record.
 publish() {
@@ -75,17 +82,6 @@ give_up() {
   exit 2
 }
 
-nc_install=$(python3 "$JOBDIR/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null) ||
-  give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
-read -r nc_version nc_key <<< "$nc_install"
-[[ $nc_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid NetCDF Fortran installation"
-if [ "$nc_action" = prepare ]; then
-  echo "${NC_REQUEST:-} ready"
-  exit 0
-fi
-export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_key/prefix"
-mkdir -p "$DIR/src"
-
 # cleanup — remove what this job made with mktemp, and nothing else. A failure is
 # only reported: the verdict stands.
 work="" partial=""
@@ -94,6 +90,10 @@ cleanup() {
   case "$partial" in
     "$DIR"/cache/*/.tmp.?*) rm -rf "$partial" || echo "oracle: could not remove $partial" >&2 ;;
   esac
+  clear_work
+}
+
+clear_work() {
   case "$work" in
     "$DIR"/src/job.?*)
       rm -rf "$work" && echo "oracle: removed the checkouts of this job" ||
@@ -185,16 +185,59 @@ thread_count() {
     }' "$1"
 }
 
+# prepare_run can link any sibling input, even in a different experiment.
+# Compare the actual exported tree with its original contents, and re-export
+# only changed input directories. Never descend through a replaced symlink.
+input_changes() {
+  python3 - "$@" <<'PY'
+import hashlib, json, os, pathlib, shutil, sys
+
+def state(p):
+    if p.is_symlink():
+        return os.readlink(p)
+    if p.is_dir():
+        return {c.name: state(c) for c in p.iterdir()}
+    if p.is_file():
+        return [p.stat().st_mode, hashlib.sha256(p.read_bytes()).hexdigest()]
+    return False
+
+src = pathlib.Path(sys.argv[1])
+tree = src / "verification"
+if src.is_symlink() or tree.is_symlink() or any(e.is_symlink() for e in tree.iterdir()):
+    sys.exit("unexpected link above input directories")
+now = {str(p.relative_to(src)): state(p) for e in tree.iterdir() if e.is_dir()
+       for p in e.iterdir() if p.name.startswith("input")}
+if len(sys.argv) == 2:
+    print(json.dumps(now))
+else:
+    old = json.loads(pathlib.Path(sys.argv[2]).read_text())
+    for name in old.keys() | now.keys():
+        if old.get(name) == now.get(name):
+            continue
+        if name in now:
+            p = src / name
+            if p.is_symlink() or not p.is_dir():
+                p.unlink()
+            else:
+                shutil.rmtree(p)
+        if name in old:
+            sys.stdout.buffer.write(os.fsencode(name) + b"\0")
+PY
+}
+
 # export_tree DEST SHA [PATH...] — validate the exported inputs too. A tracked
 # eedata.mth can be absent from the archive due to export-ignore.
 export_tree() {
   local src=$1 rev=$2 dir file statuses
   shift 2
-  mkdir "$src" || return 1
-  # -m: with commit times, a node whose clock is behind would see future sources.
-  git --git-dir="$DIR/repo.git" archive "$rev" "$@" | tar -xmf - -C "$src"
-  statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
-  [ "${statuses[*]}" = "0 0" ] || return 1
+  if [ ! -d "$src" ] || [ "$#" -gt 0 ]; then
+    mkdir -p "$src" || return 1
+    # -m: with commit times, a node whose clock is behind would see future sources.
+    git --literal-pathspecs --git-dir="$DIR/repo.git" archive "$rev" -- "$@" | tar -xmf - -C "$src"
+    statuses=("${PIPESTATUS[@]}") # both: BSD tar accepts the empty input of a failed git
+    [ "${statuses[*]}" = "0 0" ] || return 1
+    if [ -n "$batch" ] && [ "$#" -eq 0 ]; then input_changes "$src" > "$src.inputs" || return 1; fi
+  fi
   if [ "$RUNMODE" = mth ]; then
     for dir in "${input_dirs[@]}"; do
       file="$src/verification/$EXP/$dir/eedata.mth"
@@ -208,8 +251,17 @@ export_tree() {
 # checkout ROLE SHA — export the tree of SHA to $work/ROLE.
 checkout() {
   local src="$work/$1"
-  export_tree "$src" "$2" || return 1
-  local exp_dir="$src/verification/$EXP" part dir
+  local exp_dir="$src/verification/$EXP" part dir paths=()
+  if [ -d "$src" ]; then
+    input_changes "$src" "$src.inputs" > "$src.paths" || return 1
+    while IFS= read -r -d '' dir; do paths+=("$dir"); done < "$src.paths"
+    export_tree "$src" "$2" ${paths[@]+"${paths[@]}"} || return 1
+    # An interrupted coupled run may have left rank directories behind.
+    if [ "$RUNMODE" = coupled ]; then rm -rf "$exp_dir"/rank_{0,1,2} || return 1; fi
+  elif ! export_tree "$src" "$2"; then
+    rm -rf "$src"
+    return 1
+  fi
   for part in "${parts[@]}"; do
     if [ ! -d "$exp_dir/code$part" ] || [ ! -d "$exp_dir/input$part" ]; then
       echo "oracle: experiment \"$EXP\" has no code$part/ and input$part/ directory at $2" >&2
@@ -354,15 +406,31 @@ prepare_inputs() (
   fi
 )
 
-# build_and_run SRC RANKS — parts are in MPI rank order for the coupled case.
-build_and_run() {
-  local exp_dir="$1/verification/$EXP" run="$1/$run_path" ranks=$2 rank part target f name
+# Per-mode, per-role marker outside the checkout. A failed build applies to
+# every remaining input in this group, but a run failure belongs to one case.
+build_once() {
+  local state="$1.build" exp_dir="$1/verification/$EXP" part
+  if [ -f "$state" ]; then
+    IFS= read -r build_problem < "$state" || return 1
+    [ "$build_problem" = "built $id" ] || return 1
+    build_problem=""
+    return 0
+  fi
+  : > "$state" || return 1
   for part in "${parts[@]}"; do
     build_component "$1" "$exp_dir/build$part" || {
       if [ -n "$part" ]; then build_problem="${part#_}: ${build_problem:-build failed}"; fi
+      printf '%s\n' "$build_problem" > "$state"
       return 1
     }
   done
+  echo "built $id" > "$state"
+}
+
+# build_and_run SRC RANKS — parts are in MPI rank order for the coupled case.
+build_and_run() {
+  local exp_dir="$1/verification/$EXP" run="$1/$run_path" ranks=$2 rank target f name
+  build_once "$1" || return 1
   for rank in "${!parts[@]}"; do
     target="$run"
     if [ "$RUNMODE" = coupled ]; then
@@ -453,118 +521,211 @@ store() {
   fi
 }
 
-echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
-parts=("")
-if [ "$EXP" = cpl_aim+ocn ]; then
-  [ "$RUNMODE" = coupled ] || give_up "cpl_aim+ocn requires coupled mode"
-  parts=(_cpl _ocn _atm)
-elif [ "$RUNMODE" = coupled ]; then
-  give_up "coupled mode requires cpl_aim+ocn"
-fi
-input_dirs=()
-run_path="verification/$EXP/run"
-for part in "${parts[@]}"; do
-  if [ "$INPUT" != input ]; then
-    input_dirs+=("input$part.$INPUT")
-    run_path="verification/$EXP/tr_run.$INPUT"
-  fi
-  input_dirs+=("input$part")
-done
-if [ "$INPUT" != input ] || [ "$RUNMODE" = mth ] || [ "$RUNMODE" = coupled ]; then
-  check_inputs "$PIN"
-  if [ "$MODE" = compare ]; then check_inputs "$CAND"; fi
-fi
-ref_ranks=1 cand_ranks=1
-case "$RUNMODE" in
-  single | mth) ;;
-  mpi | coupled)
-    if [ "$RUNMODE" = coupled ]; then
-      ref_ranks=${#parts[@]} cand_ranks=${#parts[@]}
-    else
-      ref_ranks=$(mpi_ranks "$PIN") || give_up "missing or invalid code/SIZE.h_mpi at $PIN"
-      if [ "$MODE" = compare ]; then
-        cand_ranks=$(mpi_ranks "$CAND") || give_up "missing or invalid code/SIZE.h_mpi at $CAND"
-      fi
-    fi
-    read -r mpi_version mpi_digest < "$JOBDIR/openmpi.pin" || give_up "missing Open MPI pin"
-    mpi_install=$(python3 "$JOBDIR/openmpi.py" prepare "$DIR" "$NJOBS" 2>/dev/null) ||
-      give_up "project Open MPI preparation failed: ${mpi_install:-installer unavailable}"
-    read -r mpi_action mpi_key <<< "$mpi_install"
-    [[ $mpi_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid Open MPI installation"
-    # opal_wrapper prefers OMPI_MPI<field> over OMPI_<field>. Both override
-    # the wrapper data, whose location can itself be redirected by OPAL.
-    unset OMPI_{,MPI}{CC,CXX,FC,F77,CFLAGS,CXXFLAGS,FCFLAGS,FFLAGS,CPPFLAGS,LDFLAGS,LIBS}
-    unset OPAL_{PREFIX,EXEC_PREFIX,DESTDIR,BINDIR,SBINDIR,LIBEXECDIR,DATAROOTDIR,DATADIR,SYSCONFDIR,SHAREDSTATEDIR}
-    unset OPAL_{LOCALSTATEDIR,LIBDIR,INCLUDEDIR,INFODIR,MANDIR,PKGDATADIR,PKGLIBDIR,PKGINCLUDEDIR}
-    export MPI_HOME="$DIR/openmpi/$mpi_key"
-    export PATH="$MPI_HOME/bin:$PATH" LD_LIBRARY_PATH="$MPI_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export MPI_INC_DIR="$MPI_HOME/include" CC="$MPI_HOME/bin/mpicc" FC="$MPI_HOME/bin/mpif77" F90C="$MPI_HOME/bin/mpif90"
-    banner=$("$MPI_HOME/bin/mpirun" --version 2>/dev/null) &&
-      [ "${banner%%$'\n'*}" = "mpirun (Open MPI) $mpi_version" ] || give_up "cannot read MPI version from project Open MPI"
-    echo "oracle: project Open MPI $mpi_version $mpi_action, source $mpi_digest, installation $mpi_key"
-    ;;
-  *) give_up "unsupported input or run mode" ;;
-esac
-
-work=$(mktemp -d "$DIR/src/job.XXXXXX") || give_up "could not create a directory for the checkouts"
-
-# ── Reference ──────────────────────────────────────────────────
-want=$(fingerprint) || give_up "could not read tools/build_options/$OPTFILE at the oracle pin $PIN"
-id=$(printf '%s\n' "$want" | sha1sum | cut -d ' ' -f 1)
-[ -n "$id" ] || give_up "could not compute the fingerprint id"
-entry="$DIR/cache/$PIN/$id/$ITEM"
-# Validate the candidate export too before starting either model. A directory
-# present in Git can still be missing from git archive (export-ignore).
-if [ "$MODE" = compare ]; then
-  checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
-fi
-if [ -d "$entry" ]; then
-  if [ "$RUNMODE" = mth ]; then
-    # A cache hit skips the reference checkout, but still needs valid inputs.
-    thread_paths=()
-    for dir in "${input_dirs[@]}"; do thread_paths+=("verification/$EXP/$dir/eedata.mth"); done
-    export_tree "$work/thread-inputs" "$PIN" "${thread_paths[@]}" ||
-      give_up "could not export eedata.mth at $PIN"
-  fi
-  echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
-else
-  checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"
-  build_and_run "$work/ref" "$ref_ranks" || give_up "the reference build or run failed${build_problem:+: $build_problem}"
-  store "$work/ref/$run_path"
-  echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
-fi
-
-if [ "$MODE" = ref ]; then
-  publish ready "$ITEM/$PIN"
-  exit 0
-fi
-
-# ── Candidate: always build and run the fresh checkout ────────
-build_and_run "$work/cand" "$cand_ranks" || {
-  verdict FAIL "the candidate build or run failed${build_problem:+: $build_problem}"
-  exit 1
+new_work() {
+  mkdir -p "$DIR/src" && work=$(mktemp -d "$DIR/src/job.XXXXXX")
 }
 
-files=unknown # until the comparator reports how many files it compared
-summary=$(python3 "$JOBDIR/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/$run_path" 2>&1)
-rc=$?
-printf '%s\n' "$summary"
-# The status alone proves nothing: python3 exits 0 on an empty file and 1 on a
-# crash. Both texts are printed by compare-runs.py; change them there and here.
-last=$(printf '%s' "$summary" | tail -1)
-identical='^compare: [0-9]+ monitor lines and ([0-9]+) files identical[.]$'
-differs='^compare: candidate does not reproduce the reference'
-if [ "$rc" -eq 0 ] && [[ $last =~ $identical ]]; then
-  files=${BASH_REMATCH[1]}
-  verdict PASS "$EXP: candidate $CAND reproduces pin $PIN — $last"
-  exit 0
-elif [ "$rc" -eq 1 ] && printf '%s\n' "$summary" | grep -q "$differs"; then
-  # A comparator that stopped after the headline may not have reported the count.
-  count="$differs"' \([0-9]+ differences\): ([0-9]+) files compared$'
-  while IFS= read -r line; do
-    if [[ $line =~ $count ]]; then files=${BASH_REMATCH[1]}; break; fi
-  done <<< "$summary"
-  verdict FAIL "$EXP: candidate $CAND differs from pin $PIN"
-  exit 1
+run_item() {
+  local harness="${batch:-$JOBDIR}"
+  nc_install=$(python3 "$harness/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null) ||
+    give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
+  read -r nc_version nc_key <<< "$nc_install"
+  [[ $nc_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid NetCDF Fortran installation"
+  if [ "$nc_action" = prepare ]; then
+    echo "${NC_REQUEST:-} ready"
+    exit 0
+  fi
+  export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_key/prefix"
+
+  echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
+  parts=("")
+  if [ "$EXP" = cpl_aim+ocn ]; then
+    [ "$RUNMODE" = coupled ] || give_up "cpl_aim+ocn requires coupled mode"
+    parts=(_cpl _ocn _atm)
+  elif [ "$RUNMODE" = coupled ]; then
+    give_up "coupled mode requires cpl_aim+ocn"
+  fi
+  input_dirs=()
+  run_path="verification/$EXP/run"
+  for part in "${parts[@]}"; do
+    if [ "$INPUT" != input ]; then
+      input_dirs+=("input$part.$INPUT")
+      run_path="verification/$EXP/tr_run.$INPUT"
+    fi
+    input_dirs+=("input$part")
+  done
+  if [ "$INPUT" != input ] || [ "$RUNMODE" = mth ] || [ "$RUNMODE" = coupled ]; then
+    check_inputs "$PIN"
+    if [ "$MODE" = compare ]; then check_inputs "$CAND"; fi
+  fi
+  ref_ranks=1 cand_ranks=1
+  case "$RUNMODE" in
+    single | mth) ;;
+    mpi | coupled)
+      if [ "$RUNMODE" = coupled ]; then
+        ref_ranks=${#parts[@]} cand_ranks=${#parts[@]}
+      else
+        ref_ranks=$(mpi_ranks "$PIN") || give_up "missing or invalid code/SIZE.h_mpi at $PIN"
+        if [ "$MODE" = compare ]; then
+          cand_ranks=$(mpi_ranks "$CAND") || give_up "missing or invalid code/SIZE.h_mpi at $CAND"
+        fi
+      fi
+      read -r mpi_version mpi_digest < "$harness/openmpi.pin" || give_up "missing Open MPI pin"
+      mpi_install=$(python3 "$harness/openmpi.py" prepare "$DIR" "$NJOBS" 2>/dev/null) ||
+        give_up "project Open MPI preparation failed: ${mpi_install:-installer unavailable}"
+      read -r mpi_action mpi_key <<< "$mpi_install"
+      [[ $mpi_key =~ ^[0-9a-f]{64}$ ]] || give_up "invalid Open MPI installation"
+      # opal_wrapper prefers OMPI_MPI<field> over OMPI_<field>. Both override
+      # the wrapper data, whose location can itself be redirected by OPAL.
+      unset OMPI_{,MPI}{CC,CXX,FC,F77,CFLAGS,CXXFLAGS,FCFLAGS,FFLAGS,CPPFLAGS,LDFLAGS,LIBS}
+      unset OPAL_{PREFIX,EXEC_PREFIX,DESTDIR,BINDIR,SBINDIR,LIBEXECDIR,DATAROOTDIR,DATADIR,SYSCONFDIR,SHAREDSTATEDIR}
+      unset OPAL_{LOCALSTATEDIR,LIBDIR,INCLUDEDIR,INFODIR,MANDIR,PKGDATADIR,PKGLIBDIR,PKGINCLUDEDIR}
+      export MPI_HOME="$DIR/openmpi/$mpi_key"
+      export PATH="$MPI_HOME/bin:$PATH" LD_LIBRARY_PATH="$MPI_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+      export MPI_INC_DIR="$MPI_HOME/include" CC="$MPI_HOME/bin/mpicc" FC="$MPI_HOME/bin/mpif77" F90C="$MPI_HOME/bin/mpif90"
+      banner=$("$MPI_HOME/bin/mpirun" --version 2>/dev/null) &&
+        [ "${banner%%$'\n'*}" = "mpirun (Open MPI) $mpi_version" ] || give_up "cannot read MPI version from project Open MPI"
+      echo "oracle: project Open MPI $mpi_version $mpi_action, source $mpi_digest, installation $mpi_key"
+      ;;
+    *) give_up "unsupported input or run mode" ;;
+  esac
+
+  [ -n "$work" ] || new_work || give_up "could not create a directory for the checkouts"
+
+  # ── Reference ──────────────────────────────────────────────────
+  want=$(fingerprint) || give_up "could not read tools/build_options/$OPTFILE at the oracle pin $PIN"
+  id=$(printf '%s\n' "$want" | sha1sum | cut -d ' ' -f 1)
+  [ -n "$id" ] || give_up "could not compute the fingerprint id"
+  entry="$DIR/cache/$PIN/$id/$ITEM"
+  # Validate the candidate export too before starting either model. A directory
+  # present in Git can still be missing from git archive (export-ignore).
+  if [ "$MODE" = compare ]; then
+    checkout cand "$CAND" || give_up "could not check out the candidate $CAND"
+  fi
+  if [ -d "$entry" ]; then
+    if [ "$RUNMODE" = mth ]; then
+      # A cache hit skips the reference checkout, but still needs valid inputs.
+      thread_paths=()
+      for dir in "${input_dirs[@]}"; do thread_paths+=("verification/$EXP/$dir/eedata.mth"); done
+      export_tree "$work/thread-inputs.$INPUT" "$PIN" "${thread_paths[@]}" ||
+        give_up "could not export eedata.mth at $PIN"
+    fi
+    echo "oracle: reference for $EXP at $PIN is cached for this compiler and CPU, fingerprint $id"
+  else
+    checkout ref "$PIN" || give_up "could not check out the oracle pin $PIN"
+    build_and_run "$work/ref" "$ref_ranks" || give_up "the reference build or run failed${build_problem:+: $build_problem}"
+    store "$work/ref/$run_path"
+    echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
+  fi
+
+  if [ "$MODE" = ref ]; then
+    publish ready "$ITEM/$PIN"
+    exit 0
+  fi
+
+  # ── Candidate: always build and run the fresh checkout ────────
+  build_and_run "$work/cand" "$cand_ranks" || {
+    verdict FAIL "the candidate build or run failed${build_problem:+: $build_problem}"
+    exit 1
+  }
+
+  files=unknown # until the comparator reports how many files it compared
+  summary=$(python3 "$harness/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/$run_path" 2>&1)
+  rc=$?
+  printf '%s\n' "$summary"
+  # The status alone proves nothing: python3 exits 0 on an empty file and 1 on a
+  # crash. Both texts are printed by compare-runs.py; change them there and here.
+  last=$(printf '%s' "$summary" | tail -1)
+  identical='^compare: [0-9]+ monitor lines and ([0-9]+) files identical[.]$'
+  differs='^compare: candidate does not reproduce the reference'
+  if [ "$rc" -eq 0 ] && [[ $last =~ $identical ]]; then
+    files=${BASH_REMATCH[1]}
+    verdict PASS "$EXP: candidate $CAND reproduces pin $PIN — $last"
+    exit 0
+  elif [ "$rc" -eq 1 ] && printf '%s\n' "$summary" | grep -q "$differs"; then
+    # A comparator that stopped after the headline may not have reported the count.
+    count="$differs"' \([0-9]+ differences\): ([0-9]+) files compared$'
+    while IFS= read -r line; do
+      if [[ $line =~ $count ]]; then files=${BASH_REMATCH[1]}; break; fi
+    done <<< "$summary"
+    verdict FAIL "$EXP: candidate $CAND differs from pin $PIN"
+    exit 1
+  fi
+  give_up "$EXP: the comparator could not compare the runs"
+}
+
+# Validate the entire task before touching any verdict. Read bytes to reject
+# embedded NULs and a partial last line before the shell sees the rows.
+task_manifest() {
+  python3 - "$DIR" "$batch" "${SLURM_ARRAY_TASK_ID-}" "$PIN" "$CAND" <<'PY'
+import pathlib, re, sys
+
+def require(ok):
+    if not ok:
+        sys.exit("oracle: invalid sweep task")
+
+root, batch, task, pin, candidate = sys.argv[1:]
+root, batch = pathlib.Path(root).resolve(), pathlib.Path(batch)
+require(batch.is_absolute() and not batch.is_symlink() and root in batch.resolve().parents)
+require(re.fullmatch(r"0|[1-9][0-9]*", task))
+require(all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (pin, candidate)))
+manifest = batch / (task + ".tsv")
+require(manifest.is_file() and not manifest.is_symlink())
+data = manifest.read_bytes()
+require(data.isascii() and data.endswith(b"\n"))
+seen, modes = set(), []
+experiment = None
+for row in data[:-1].split(b"\n"):
+    fields = row.decode("ascii").split("\t")
+    require(len(fields) == 3 and row not in seen)
+    exp, name, mode = fields
+    require(all(re.fullmatch(r"[\w.+-]+", s) and s not in (".", "..") for s in (exp, name)))
+    require(mode in ("single", "mpi", "mth", "coupled") and exp == (experiment or exp))
+    if not modes or modes[-1] != mode:
+        require(mode not in modes)
+        modes.append(mode)
+    directory = root / "jobs" / exp / name / mode / candidate
+    require(directory.resolve() == directory)
+    experiment = exp
+    seen.add(row)
+sys.stdout.buffer.write(data)
+PY
+}
+
+# Each item has its own log and process environment, including the MPI
+# wrappers. Only this task's current pair of checkouts survives between items.
+sweep_task() {
+  local items previous="" worst=0 rc
+  items=$(task_manifest) || exit 2
+  MODE=compare
+  # Clear the whole selection before launching anything. After a timeout,
+  # missing verdicts must never look like the previous submission's PASS.
+  while IFS=$'\t' read -r EXP INPUT RUNMODE; do
+    select_item
+    mkdir -p "$JOBDIR" && rm -f "$JOBDIR/$record" "$JOBDIR/slurm.log" || exit 2
+  done <<< "$items"
+  while IFS=$'\t' read -r EXP INPUT RUNMODE; do
+    select_item
+    if [ "$previous" != "$RUNMODE" ]; then
+      clear_work
+      new_work || exit 2
+      previous=$RUNMODE
+    fi
+    echo "oracle: sweep $ITEM"
+    # This child owns partial cache entries. The parent owns the checkouts.
+    (trap 'work=""; cleanup' EXIT; run_item) < /dev/null > "$JOBDIR/slurm.log" 2>&1
+    rc=$?
+    if [ "$rc" -gt 2 ] || [ ! -s "$JOBDIR/$record" ]; then rc=2; fi
+    if [ "$rc" -gt "$worst" ]; then worst=$rc; fi
+  done <<< "$items"
+  exit "$worst"
+}
+
+if [ "$#" -eq 8 ]; then
+  sweep_task
+else
+  INPUT=$9 RUNMODE=${10}
+  select_item
+  [ "$nc_action" = prepare ] || rm -f "$JOBDIR/$record" || exit 2
+  run_item
 fi
-give_up "$EXP: the comparator could not compare the runs"
