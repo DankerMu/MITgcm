@@ -375,6 +375,9 @@ refactor_contract:
     # an existing path, added only with the owner's review.
     interop_allowlist: []
     smoke_experiment: "tutorial_barotropic_gyre"
+    sweep:
+      max_parallel_jobs: 8  # Limit simultaneous checkouts and builds on shared storage.
+      max_core_hours: 300  # Bound a full sweep even when a job stops making progress.
     # One verified release for the whole partition, including nodes without MPI.
     # https://www.open-mpi.org/software/ompi/v4.1/ (tar.bz2)
     openmpi_version: "4.1.8"
@@ -426,6 +429,6 @@ iteration_gates:
 
 environments:
   local: "edit, static guards, standalone C++ tests and coverage only. Model builds and runs stay on the cluster"
-  verification_cluster: "build, run and compare through make oracle-ref / make compare only"
+  verification_cluster: "make oracle-ref / make compare / make compare-result / make sweep / make sweep-result only"
   prod: "none"
   enforced_by: "AGENTS.md Environment tiers (review-only)"

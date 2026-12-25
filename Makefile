@@ -7,7 +7,11 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := check
 
 # Pass literal arguments via the environment, never as make or shell code.
-# The three oracle targets share the defaults in hpc.sh.
+# Distinguish an omitted EXPS (all experiments) from an empty selection.
+ifneq ($(origin EXPS),undefined)
+override EXPS := $(value EXPS)
+export EXPS
+endif
 override EXP := $(value EXP)
 override INPUT := $(value INPUT)
 override RUNMODE := $(value RUNMODE)
@@ -21,7 +25,7 @@ GITLEAKS := gitleaks git --no-banner --no-color --redact
 .PHONY: setup check precommit lint anti-drift naming naming-staged private-names \
 	private-names-staged frozen glue-shadow glue-shadow-staged baseline \
 	size complexity duplicate-code dead-code static tidy fmt fmt-check secrets secrets-staged \
-	test test-pairing coverage test-guardrails oracle-ref compare compare-result sweep-list census census-names
+	test test-pairing coverage test-guardrails oracle-ref compare compare-result sweep-list sweep census census-names
 
 # ── Setup ──────────────────────────────────────────────────────
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
@@ -126,6 +130,9 @@ test-guardrails:
 	@bash scripts/test-guardrails.sh
 
 # ── Oracle (list locally, build and compare on the cluster) ────
+sweep:
+	@bash scripts/oracle/hpc.sh sweep
+
 sweep-list:
 	@uv run --offline --no-project -- python scripts/oracle/sweep.py
 

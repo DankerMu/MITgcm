@@ -234,8 +234,8 @@ Agents check this table before editing. Touching a listed path needs the owner's
 
 - **Attribution**: agent-authored commits end with a `Co-authored-by: <agent name> <noreply address>` trailer.
 - **Skills and scratch**: agent skills live in the untracked `.claude/` directory and do not run in CI. Scratch files live outside the working tree.
-- **Tiers**: local = edits, static guards, C++ unit tests and coverage, no model builds or runs. Cluster = only `make oracle-ref`, `make compare`, `make compare-result` on compute nodes inside the oracle work directory. Upstream = fetch only.
-- **Concurrency**: parallel agents use separate worktrees and branches, and rebase onto `master` before a PR. One cluster job per experiment and commit at a time.
+- **Tiers**: local = edits, static guards, C++ unit tests and coverage, no model builds or runs. Cluster = only `make oracle-ref`, `make compare`, `make compare-result`, `make sweep` and `make sweep-result` inside the oracle work directory. Builds and runs stay on compute nodes. Upstream = fetch only.
+- **Concurrency**: parallel agents use separate worktrees and branches, and rebase onto `master` before a PR. Limit simultaneous sweep tasks to `refactor_contract.oracle.sweep.max_parallel_jobs` (8). Keep one cluster job per experiment and commit at a time.
 - **Secrets**: never read, print or commit `.hpc.env` or `.hpc.names`; open `.hpc.env.example` instead. No host names, user names or tokens in commits, PRs or logs.
 - **Generated artifacts**: per-experiment `build/` and `run/` contents are untracked and never committed. Reference outputs change only with the oracle pin.
 - **Iteration**: at most 3 fix-and-recheck cycles per failing check, then stop and report. Never weaken, skip or delete a check to get green. Checkpoint-commit at green.
