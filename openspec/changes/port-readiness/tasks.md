@@ -133,7 +133,7 @@ Minimal mergeable slice: atomic - 三个可执行文件在同一次启动里才�
 
 ## 12. 全量对拍
 
-- [ ] 12.1 `scripts/oracle/` 下的枚举脚本与 `make sweep-list`：按规则列出范围内的实验和对拍项，不提交作业。验证：夹具用例“备用构建目录不产生对拍项”“伴随输入不产生对拍项”“新增一个有 `code/` 和 `input/` 的实验后它自动出现”通过；在本仓库上运行给出 56 个实验、123 个单进程对拍项、2 个耦合对拍项；集群证据：`make compare`（不带参数）结论为 `PASS`，证明 `scripts/oracle/` 下的改动没有破坏已有的对拍
+- [x] 12.1 `scripts/oracle/` 下的枚举脚本与 `make sweep-list`：按规则列出范围内的实验和对拍项，不提交作业。验证：夹具用例“备用构建目录不产生对拍项”“伴随输入不产生对拍项”“新增一个有 `code/` 和 `input/` 的实验后它自动出现”通过；在本仓库上运行给出 56 个实验、123 个单进程对拍项、2 个耦合对拍项；集群证据：`make compare`（不带参数）结论为 `PASS`，证明 `scripts/oracle/` 下的改动没有破坏已有的对拍
 - [ ] 12.2 新目标 `make sweep` 的提交：`constraints.yaml` 记录 `refactor_contract.oracle.sweep.max_parallel_jobs`（8）和 `refactor_contract.oracle.sweep.max_core_hours`（300）；`hpc.sh` 以作业数组提交，每个任务一个实验；时限 = 上限 ÷（全量范围的任务数 × 每任务核数），`EXPS=` 只减少提交的任务、不改变时限；算出的时限不足一分钟时拒绝提交。验证：夹具用例（桩 sbatch）“300 核时、56 个任务、8 核得 40 分钟”“`EXPS=` 限定到两个实验时只提交两个任务、时限仍是 40 分钟”“并发数为 8”“上限过小时以退出码 2 拒绝提交”通过；集群证据：`make compare`（不带参数）结论为 `PASS`，证明提交路径的改动没有破坏已有的对拍
 - [ ] 12.3 与任务 12.2 在同一个 PR 里放开集群规则，早于任何一次 `make sweep` 的集群运行：`AGENTS.md` Standing rules 的 Tiers 一条和 `constraints.yaml` 的 `environments.verification_cluster` 把 `make sweep`、`make sweep-result` 列入集群上允许的目标；Concurrency 一条的并发从“一次一个作业”改为记录的并发数。验证：`make check` 通过，`wc -l AGENTS.md` 不超过 320；两处列出的集群目标相同
 - [ ] 12.4 `job.sh` 的任务内循环：一个任务依次处理该实验的全部适用对拍项，每个对拍项写下自己的结论；实验与运行方式相同的对拍项共用一次构建（参考与候选各一次）；一个对拍项的结论不妨碍后面的对拍项。验证：夹具用例“三个输入集、同一运行方式只调用一次候选构建”“三个对拍项各有结论文件”“第一个对拍项得 `FAIL` 后其余照常进行”通过；集群证据：`make compare`（不带参数）结论为 `PASS`，证明任务内循环的改动没有破坏只有一个对拍项的作业
