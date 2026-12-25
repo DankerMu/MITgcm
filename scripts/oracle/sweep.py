@@ -194,7 +194,7 @@ def submit(commit, digest, *options):
     manifests = checked_manifests(sys.stdin.buffer.read(), digest)
     experiments = [task.partition("\t")[0] for task in manifests]
     markers = [task_marker(batch.parent, commit, exp) for exp in experiments]
-    record_names = ("verdict", "slurm.log")
+    record_names = ("verdict", "slurm.log", "compare-attempt")
     records = []
     for index, manifest in enumerate(manifests):
         records.extend(case_directory(root, row.split("\t"), commit) for row in manifest.splitlines())
@@ -310,6 +310,8 @@ def verdict(root, case, commit, pin, receipts, timed_out):
                     re.fullmatch(re.escape(start) + rf"[1-9][0-9]* monitor lines and {count} files identical\.", reason)):
                 return status, detail, job
     except FileNotFoundError:
+        if timed_out and os.path.lexists(path.with_name("compare-attempt")):
+            timed_out = False
         reason = "time limit" if timed_out else "missing verdict"
         return "ERROR", f"{identity} files=0 — {reason}", receipts[exp][1] if timed_out else "unknown"
     except (OSError, ValueError, RuntimeError):

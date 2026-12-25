@@ -396,7 +396,9 @@ if [ "$mode" = sweep ]; then
   options="$options --array=0-$((tasks - 1))%$parallel --no-requeue --output='$jobdir/%a.log'"
   ssh_do "cd '$remote_dir' && python3 '$jobdir/sweep.py' submit '$sha' '$checksum' $options $job" <<< "$manifests"
 else
-  ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch $options --output='$jobdir/slurm.log' $job"
+  withdraw="rm -f '$jobdir/$record'"
+  if [ "$mode" = compare ]; then withdraw="bash $job withdraw"; fi
+  ssh_do "cd '$remote_dir' && $withdraw && rm -f '$jobdir/slurm.log' && sbatch $options --output='$jobdir/slurm.log' $job"
 fi |
   LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
 statuses=("${PIPESTATUS[@]}")

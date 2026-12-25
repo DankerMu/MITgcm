@@ -2,7 +2,7 @@
 # scripts/oracle/job.sh — hpc.sh calls prepare-netcdf on the login node,
 # then submits the build and run to a compute node via Slurm.
 #
-# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE [prepare-netcdf]
+# usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE [prepare-netcdf|withdraw]
 #        job.sh DIR BATCH PIN CAND OPTFILE NJOBS sweep GENMAKE_FLAGS
 #   BATCH    absolute submission directory under DIR. Contains the same tools
 #            and pins as a single job, plus SLURM_ARRAY_TASK_ID.tsv per task
@@ -36,11 +36,13 @@
 #   references/EXP/INPUT/RUNMODE/PIN/ harness, slurm.log and preparation
 set -u
 
-nc_action=check batch=""
+nc_action=check batch="" withdraw_only=no
 if [ "$#" -eq 8 ] && [ "$7" = sweep ]; then
   batch=$2
 elif [ "$#" -eq 11 ] && [ "${11}" = prepare-netcdf ]; then
   nc_action=prepare
+elif [ "$#" -eq 11 ] && [ "${11}" = withdraw ] && [ "$7" = compare ]; then
+  withdraw_only=yes
 elif [ "$#" -ne 10 ]; then
   echo "usage: job.sh DIR EXP PIN CAND OPTFILE NJOBS MODE GENMAKE_FLAGS INPUT RUNMODE" >&2
   exit 2
@@ -54,6 +56,22 @@ select_item() {
     compare) JOBDIR="$DIR/jobs/$ITEM/$CAND" record=verdict; identity="$identity candidate=$CAND" ;;
     *) echo "oracle: unknown mode \"$MODE\"" >&2; exit 2 ;;
   esac
+}
+
+# Establish single-case ownership before removing the old result. A worker
+# may never start, and even a missing result must not inherit an array timeout.
+# The next sweep stages this marker with the verdict and restores both on rejection.
+withdraw_item() {
+  if [ "$MODE" = compare ]; then
+    local marker="$JOBDIR/compare-attempt"
+    [ ! -L "$marker" ] || return 1
+    if [ -e "$marker" ]; then
+      [ -f "$marker" ] && [ ! -s "$marker" ] || return 1
+    else
+      (set -C; : > "$marker") || return 1
+    fi
+  fi
+  rm -f "$JOBDIR/$record"
 }
 
 # Publish the verdict and its origin in one rename. Single-case readers
@@ -85,7 +103,7 @@ verdict() {
 give_up() {
   # A successful preflight leaves prior results intact until submission.
   if [ "$nc_action" = prepare ]; then
-    rm -f "$JOBDIR/$record" "$JOBDIR/slurm.log" || exit 1
+    withdraw_item && rm -f "$JOBDIR/slurm.log" || exit 1
   fi
   if [ "$MODE" = ref ]; then
     publish unavailable "$1"
@@ -740,6 +758,7 @@ if [ "$#" -eq 8 ]; then
 else
   INPUT=$9 RUNMODE=${10}
   select_item
-  [ "$nc_action" = prepare ] || rm -f "$JOBDIR/$record" || exit 2
+  [ "$nc_action" = prepare ] || withdraw_item || exit 2
+  [ "$withdraw_only" = no ] || exit 0
   run_item
 fi
