@@ -78,7 +78,7 @@ expect_item() {
   expect_exact "oracle case: $label" "$code" "$expected" on_stub MITGCM_HPC_HOST=hidden-alias \
     MITGCM_HPC_DIR="$item_dir" MITGCM_HPC_OPTFILE=fixture_a STUB_TOOLS="$job_tools" "$@"
   if leaks "$out" > /dev/null ||
-    { [[ " $* " = *" result "* || " $* " = *" compare-result "* ]] && [ -s "$item_calls" ]; } ||
+    { [[ " $* " = *" result "* || " $* " = *" compare-result "* || " $* " = *" sweep-result "* ]] && [ -s "$item_calls" ]; } ||
     { [[ " $* " = *" ref "* || " $* " = *" oracle-ref "* ]] && [[ $out = *PASS* || $out = *FAIL* || $out = *ERROR* || $out = *compare-result* ]]; }; then
     echo "FAIL  oracle case: $label — leaked a name, submitted on read or reported a verdict for a reference"
     fail=$((fail + 1))
@@ -90,11 +90,15 @@ expect_item() {
 # Preparation must leave both the absence and the presence of a pin verdict intact.
 expect_item "prepare without a comparison" 0 "=oracle: $item_ref is ready" make -s oracle-ref
 expect_item "no verdict after preparation" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_pin"
+expect_item "sweep does not count readiness" 2 "=oracle: ERROR — experiment=exp1 input=input runmode=single candidate=$job_pin pin=$job_pin files=0 — missing verdict
+=sweep: candidate=$job_pin experiments=1 cases=2 PASS=0 FAIL=0 ERROR=2" REV="$job_pin" EXPS=exp1 bash "$hpc" sweep-result
 mkdir -p "$item_pin"
 # Before the records were separated, a reference alone could leave a PASS here.
 printf 'PASS\nreference for exp1 at %s is ready\n' "$job_pin" > "$item_pin/verdict"
 printf 'oracle: PASS — reference for exp1 at %s is ready\n' "$job_pin" > "$item_pin/slurm.log"
 cp -R "$item_pin" "$tmp/previous-preparation"
+expect_item "sweep rejects a historical readiness PASS" 2 "invalid verdict
+cases=2 PASS=0 FAIL=0 ERROR=2" make -s sweep-result REV="$job_pin" EXPS=exp1
 for item_stage in before after; do
   if [ "$item_stage" = after ]; then
     expect_item "prepare over a previous readiness record" 0 "=oracle: $item_ref is ready" make -s oracle-ref
@@ -246,6 +250,9 @@ project Open MPI $mpi_version built" make -s compare RUNMODE=mpi
 expect_item "MPI preparation" 0 "=oracle: ${item_ref/single/mpi} is ready
 =oracle: project Open MPI $mpi_version" make -s oracle-ref RUNMODE=mpi
 expect_item "MPI readback" 0 "$item_mpi" make -s compare-result RUNMODE=mpi
+expect_item "sweep reads single-case comparisons" 0 "$item_pass
+$item_mpi
+=sweep: candidate=$job_same experiments=1 cases=2 PASS=2 FAIL=0 ERROR=0" make -s sweep-result EXPS=exp1
 expect_item "single readback after MPI" 0 "$item_pass" make -s compare-result
 expect_accept "MPI fetched once after bad download" test "$(cat "$job_root/fetches")" = $'fetch\nfetch'
 rewrite_constraint '^    openmpi_sha256: .*$' '    openmpi_sha256: "broken"'

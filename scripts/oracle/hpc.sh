@@ -2,6 +2,7 @@
 # scripts/oracle/hpc.sh — drive the oracle on the verification cluster.
 #
 #   hpc.sh sweep                               submit REV, optionally restricted by EXPS
+#   hpc.sh sweep-result                        report the same cases without submission
 #   hpc.sh ref [EXP] [INPUT] [RUNMODE]            prepare the pinned reference
 #   hpc.sh compare [EXP] [REV] [INPUT] [RUNMODE]  compare REV (default HEAD)
 #   hpc.sh result  [EXP] [REV] [INPUT] [RUNMODE]  read only this case's verdict
@@ -45,10 +46,10 @@ die() {
 
 mode="${1:-}"
 case "$mode" in
-  sweep) ;;
+  sweep | sweep-result) ;;
   ref) input=${3:-input} runmode=${4-} ;;
   compare | result) input=${4:-input} runmode=${5-} ;;
-  *) die "usage: hpc.sh sweep | {ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]} [INPUT] [RUNMODE]" ;;
+  *) die "usage: hpc.sh sweep | sweep-result | {ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]} [INPUT] [RUNMODE]" ;;
 esac
 
 if [ -f "$ROOT/.hpc.env" ]; then
@@ -70,9 +71,11 @@ minutes="${MITGCM_HPC_TIME:-30}"
 optfile="${MITGCM_HPC_OPTFILE:-linux_amd64_gfortran}"
 
 pin=$(constraint refactor_contract.oracle.pin) || exit 2
-flags=$(constraint refactor_contract.oracle.genmake_flags) || exit 2
-printf '%s\n' "$flags" | grep -Eq '^[A-Za-z0-9_=. -]*$' ||
-  die "refactor_contract.oracle.genmake_flags holds characters outside [A-Za-z0-9_=. -]: \"$flags\""
+if [ "$mode" != sweep-result ]; then
+  flags=$(constraint refactor_contract.oracle.genmake_flags) || exit 2
+  printf '%s\n' "$flags" | grep -Eq '^[A-Za-z0-9_=. -]*$' ||
+    die "refactor_contract.oracle.genmake_flags holds characters outside [A-Za-z0-9_=. -]: \"$flags\""
+fi
 # Each component is a single directory and a literal word in an SSH command.
 check_component() {
   local LC_ALL=C
@@ -80,17 +83,23 @@ check_component() {
 }
 git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null ||
   die "oracle pin \"$pin\" is not in this clone — fetch full history"
-if [ "$mode" = sweep ]; then
+if [[ $mode = sweep* ]]; then
   [ "$#" -eq 1 ] && [ -z "${EXP-}${INPUT-}${RUNMODE-}" ] || die "sweep takes EXPS, not single-case options"
-  check_component "$optfile" optfile
-  [[ $pin =~ ^[0-9a-f]{40}$ && $partition =~ ^[A-Za-z0-9_.,+-]*$ && $flags != *$'\n'* ]] ||
-    die "invalid sweep settings"
-  parallel=$(constraint refactor_contract.oracle.sweep.max_parallel_jobs 2>/dev/null) || die "cannot read max_parallel_jobs"
-  hours=$(constraint refactor_contract.oracle.sweep.max_core_hours 2>/dev/null) || die "cannot read max_core_hours"
-  plan=$(uv run --offline --no-project -- python "$ROOT/scripts/oracle/sweep.py" plan "$cpus" "$parallel" "$hours" 2>/dev/null) ||
+  [[ $pin =~ ^[0-9a-f]{40}$ ]] || die "invalid sweep settings"
+  limits=()
+  if [ "$mode" = sweep ]; then
+    check_component "$optfile" optfile
+    [[ $partition =~ ^[A-Za-z0-9_.,+-]*$ && $flags != *$'\n'* ]] || die "invalid sweep settings"
+    parallel=$(constraint refactor_contract.oracle.sweep.max_parallel_jobs 2>/dev/null) || die "cannot read max_parallel_jobs"
+    hours=$(constraint refactor_contract.oracle.sweep.max_core_hours 2>/dev/null) || die "cannot read max_core_hours"
+    limits=("$cpus" "$parallel" "$hours")
+  fi
+  plan=$(uv run --offline --no-project -- python "$ROOT/scripts/oracle/sweep.py" plan ${limits[@]+"${limits[@]}"} 2>/dev/null) ||
     die "invalid sweep scope or limits (each task needs at least one minute)"
   read -r sha tasks minutes use_mpi checksum <<< "$plan"
-  [[ $sha =~ ^[0-9a-f]{40}$ && $tasks =~ ^[1-9][0-9]*$ && $minutes =~ ^[1-9][0-9]*$ &&
+  manifests=${plan#*$'\n'}
+  [[ $sha =~ ^[0-9a-f]{40}$ && $tasks =~ ^[1-9][0-9]*$ && $manifests != *"'"* &&
+     ( $mode = sweep-result || $minutes =~ ^[1-9][0-9]*$ ) &&
      $use_mpi =~ ^(yes|no)$ && $checksum =~ ^[0-9a-f]{64}$ ]] || die "cannot read sweep plan"
 else
   exp="${2:-}"
@@ -188,6 +197,20 @@ case "$remote_dir" in
 esac
 remember_names "$local_names
 $remote_names"
+
+# Run the reader from stdin without installing files. Only a complete JSON
+# reply to this request may reach the user. Ignore login banners.
+sweep_summary() {
+  local request="report-$$-$RANDOM-$RANDOM" reply result lines
+  reply=$(ssh_do "python3 - summary '$remote_dir' '$sha' '$pin' '$checksum' '$request' '$1' '$manifests'" \
+    < "$ROOT/scripts/oracle/sweep.py") || die "cannot read sweep results"
+  lines=$(python3 "$ROOT/scripts/oracle/sweep.py" receive "$request" 2>/dev/null <<< "${reply##*$'\n'}")
+  result=$?
+  [[ -n $lines && $result =~ ^[012]$ ]] || die "invalid sweep reply"
+  printf '%s\n' "$lines" | redact || die "cannot redact sweep results"
+  exit "$result"
+}
+[ "$mode" != sweep-result ] || sweep_summary ""
 if [ "$mode" = sweep ]; then
   display="experiments=$tasks minutes-per-task=$minutes"
 else
@@ -370,7 +393,7 @@ options="--wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $p
 if [ "$mode" = sweep ]; then
   # Requeuing resets Slurm's task time limit and could exceed the sweep budget.
   options="$options --array=0-$((tasks - 1))%$parallel --no-requeue --output='$jobdir/%a.log'"
-  ssh_do "cd '$remote_dir' && python3 '$jobdir/sweep.py' submit '$sha' '$checksum' $options $job" <<< "${plan#*$'\n'}"
+  ssh_do "cd '$remote_dir' && python3 '$jobdir/sweep.py' submit '$sha' '$checksum' $options $job" <<< "$manifests"
 else
   ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch $options --output='$jobdir/slurm.log' $job"
 fi |
@@ -381,7 +404,7 @@ if [ "${statuses[0]}" -eq 255 ]; then
   die "the SSH connection dropped while waiting; the job keeps running — $retry"
 fi
 [ "${statuses[1]}" -eq 0 ] || die "submission failed (exit status ${statuses[0]})"
-[ "$mode" != sweep ] || exit "${statuses[0]}"
+[ "$mode" != sweep ] || sweep_summary "$created"
 [ "$mode" != ref ] || finish "${statuses[0]}" # a build log may itself contain verdict words
 print_log cat
 finish
