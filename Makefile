@@ -40,13 +40,13 @@ endef
 # Activates the hooks, closes the push path to upstream, points gh at the fork,
 # and fails when a tool a guard needs is missing.
 setup:
-	$(call require_guard_tools,python3 uv uvx cppcheck gitleaks)
 	git config core.hooksPath .git-hooks
 	@if git remote get-url upstream >/dev/null 2>&1; then \
 		git remote set-url --push upstream DISABLED && echo "setup: push to upstream disabled"; fi
 	@if command -v gh >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1; then \
 		gh repo set-default "$$(git remote get-url origin)" && echo "setup: gh default repository is origin"; \
 	else echo "setup: gh or origin missing — gh default repository not set"; fi
+	$(call require_guard_tools,python3 uv uvx cppcheck gitleaks)
 	@[ -f .hpc.env ] || echo "setup: copy .hpc.env.example to .hpc.env to enable make oracle-ref / make compare"
 	@echo "setup: done."
 
