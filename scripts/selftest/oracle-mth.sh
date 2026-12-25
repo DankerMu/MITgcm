@@ -178,6 +178,7 @@ cat > "$job_exp/code/driver.F" <<'FORTRAN'
       PROGRAM MESSAGES
       USE omp_lib
       INTEGER id, i
+      IF (OMP_GET_DYNAMIC()) STOP 12
       OPEN(27,FILE='STDERR.0000')
 C$OMP PARALLEL PRIVATE(id,i)
       id = OMP_GET_THREAD_NUM()+1
@@ -243,6 +244,8 @@ mth_expected="$job_root/lsr-lines"
   for _ in 1 2 3 4; do printf '%s\n' 1Rwarn 2Rwarn 1R1.25 2R1.25; done
 } > "$mth_expected"
 expect_job "mth collective callers" 0 PASS "files=5" "ref cand" "" mth_job input "$mth_lsr" "$mth_lsr"
+OMP_THREAD_LIMIT=1 OMP_DYNAMIC=TRUE expect_job "mth print fixture excludes inherited team limits" \
+  0 PASS "files=5" cand "is cached" mth_job input "$mth_lsr" "$mth_lsr"
 expect_accept "mth each warning, value, repeated call and thread in order" \
   diff "$mth_expected" "$job_dir/cache/$mth_lsr"/*/exp1/input/mth/STDERR.0000
 expect_accept "mth cache excludes unordered builds" \
@@ -274,3 +277,53 @@ for change in '3{h;d;};4G' 3d 4p '2s/1R/2R/' '4s/1.25/1.26/'; do
   expect_exact "mth rejects changed transcript $change" 1 "STDERR.0000  line" \
     uv run --offline --no-project -- python "$job_comparator" mth "$mth_left" "$mth_right"
 done
+
+# Isolate every check on the preprocessed unit, without running a malformed
+# program. Use the real job and change only the compiler's output.
+fresh_job "lsr with spaces"
+expect_job "LSR ambiguous Make path" 2 ERROR "cannot prepare LSR rules" "" "!compare:" \
+  mth_job input "$mth_pin" "$mth_pin"
+fresh_job lsr-units
+expect_job "LSR no solver selected" 0 PASS "files=4" "ref cand" "" mth_job input "$mth_pin" "$mth_pin"
+mth_unit_job() {
+  local -x JOB_LSR_UNITS="$mth_units" MAKEFILES=""
+  mth_job input "$mth_pin" "$mth_pin" compare "${1:-mth}"
+}
+mth_reject_unit() {
+  expect_job "LSR $mth_src $1" 1 FAIL "cannot verify collective LSR messages" cand "!compare:" mth_unit_job
+}
+for mth_src in seaice_lsr lsr; do
+  mth_units="$job_root/$mth_src.units"
+  mkdir "$mth_units" || exit 1
+  mth_file="$mth_units/$mth_src"
+  mth_sample="$job_root/$mth_src.sample"
+  cat > "$mth_sample" <<UNIT
+      SUBROUTINE mth_$mth_src(msg)
+      CALL PRINT_MESSAGE(msg)
+      END
+      SUBROUTINE $mth_src
+      IF ( doIterate4u .OR. doIterate4v ) THEN
+       CALL mth_$mth_src('warn')
+       CALL mth_$mth_src('1.25')
+      ENDIF
+      END
+UNIT
+  : > "$mth_file.F"
+  mth_reject_unit "missing preprocessed file"
+  cp "$mth_sample" "$mth_file.f" || exit 1
+  expect_job "LSR $mth_src accepts .f" 0 PASS "files=4" cand "" mth_unit_job
+  : > "$mth_file.f"
+  cp "$mth_sample" "$mth_file.for" || exit 1
+  expect_job "LSR $mth_src prefers .for" 0 PASS "files=4" cand "" mth_unit_job
+  for edit in 'no wrapper:1d' 'duplicate wrapper:1p' 'no delegate:2d' 'duplicate delegate:2p' \
+      'one call:/warn/d' 'three calls:/warn/p' 'noncollective pair:/IF (/s/doIterate4u .OR. doIterate4v/myThid.EQ.1/' \
+      'one call outside the block:/1\.25/h;/1\.25/d;/ENDIF/G'; do
+    sed "${edit#*:}" "$mth_sample" > "$mth_file.for" || exit 1
+    mth_reject_unit "${edit%%:*}"
+  done
+done
+# The last unit would fail the OpenMP check. Single must neither validate
+# it nor supply the extra rules to make.
+: > "$JOB_BUILDS.rules"
+expect_job "LSR single skips validation" 0 PASS "files=4" "ref cand" "" mth_unit_job single
+expect_accept "LSR single supplies no ordering rules" test ! -s "$JOB_BUILDS.rules"

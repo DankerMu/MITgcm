@@ -109,7 +109,7 @@ expect_exact "glue: producer failed after partial output" 2 "cannot run source c
 # without remotes and expose every required tool except uv, including uvx.
 mkdir "$tmp/glue-tools" "$tmp/glue-setup" && cd "$tmp/glue-setup" || exit 1
 git init --quiet . && cp "$repo_root/Makefile" . || exit 1
-for tool in git python3 uvx cppcheck gitleaks; do
+for tool in git python3 uvx cppcheck gitleaks cpp gfortran; do
   ln -s "$(command -v "$tool")" "$tmp/glue-tools/$tool" || exit 1
 done
 expect_exact "glue: setup requires uv even with uvx" 2 '=setup: missing tool "uv"' \
@@ -117,4 +117,19 @@ expect_exact "glue: setup requires uv even with uvx" 2 '=setup: missing tool "uv
 ln -s "$(command -v uv)" "$tmp/glue-tools/uv" || exit 1
 expect_exact "glue: setup accepts all required tools" 0 '=setup: done.' \
   env PATH="$tmp/glue-tools" "$(command -v make)" -s setup
+for tool in cpp gfortran; do
+  mv "$tmp/glue-tools/$tool" "$tmp/glue-tools/absent" || exit 1
+  for action in setup test-guardrails; do
+    expect_exact "OpenMP fixture: $action requires $tool" 2 "=$action: missing tool \"$tool\"" \
+      env PATH="$tmp/glue-tools" "$(command -v make)" -s "$action"
+  done
+  mv "$tmp/glue-tools/absent" "$tmp/glue-tools/$tool" || exit 1
+done
+mv "$tmp/glue-tools/gfortran" "$tmp/glue-tools/unsupported" || exit 1
+printf '#!/bin/sh\nexit 1\n' > "$tmp/glue-tools/gfortran"
+chmod +x "$tmp/glue-tools/gfortran"
+for action in setup test-guardrails; do
+  expect_exact "OpenMP fixture: $action checks compiler support" 2 "=$action: gfortran with -fopenmp is required" \
+    env PATH="$tmp/glue-tools" "$(command -v make)" -s "$action"
+done
 cd "$fx" || exit 1

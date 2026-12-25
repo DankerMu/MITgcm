@@ -79,7 +79,7 @@ The frozen-path guard keeps the Fortran trees identical to the oracle pin; the f
 | Task | Command |
 |------|---------|
 | Set up once after cloning | `make setup` enables hooks, disables pushes to upstream, sets the `gh` default to `origin` and checks tools |
-| Static guards / test pairing alone / guard self-test | `make check` / `make test-pairing` / `make test-guardrails` |
+| Static guards / test pairing alone / guard self-test | `make check` / `make test-pairing` / `make test-guardrails`. The self-test needs local `cpp` and `gfortran` with `-fopenmp` for a standalone print fixture. The model stays on the cluster. |
 | Run C++ unit tests / measure line coverage | `make test` / `make coverage` |
 | Format / check format / size and complexity / duplicate and dead code | `make fmt` / `make fmt-check` / `make lint` / `make anti-drift` |
 | Prepare a reference without a verdict | `make oracle-ref`. All three targets take `EXP` (default smoke), `INPUT` (default `input`, e.g. `roughBot` for `input.roughBot`) and `RUNMODE` (default `single`, also `mpi` or `mth`). `cpl_aim+ocn` defaults to and requires `coupled`. |
