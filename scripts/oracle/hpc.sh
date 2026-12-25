@@ -201,13 +201,14 @@ $remote_names"
 # Run the reader from stdin without installing files. Only a complete JSON
 # reply to this request may reach the user. Ignore login banners.
 sweep_summary() {
-  local request="report-$$-$RANDOM-$RANDOM" reply result lines
+  local request="report-$$-$RANDOM-$RANDOM" reply result lines scope=full
   reply=$(ssh_do "python3 - summary '$remote_dir' '$sha' '$pin' '$checksum' '$request' '$1' '$manifests'" \
     < "$ROOT/scripts/oracle/sweep.py") || die "cannot read sweep results"
   lines=$(python3 "$ROOT/scripts/oracle/sweep.py" receive "$request" 2>/dev/null <<< "${reply##*$'\n'}")
   result=$?
   [[ -n $lines && $result =~ ^[012]$ ]] || die "invalid sweep reply"
-  printf '%s\n' "$lines" | redact || die "cannot redact sweep results"
+  if [ "${EXPS+x}" = x ]; then scope=partial; fi
+  printf 'scope: %s experiments=%s\n%s\n' "$scope" "$tasks" "$lines" | redact || die "cannot redact sweep results"
   exit "$result"
 }
 [ "$mode" != sweep-result ] || sweep_summary ""
@@ -394,6 +395,9 @@ if [ "$mode" = sweep ]; then
   # Requeuing resets Slurm's task time limit and could exceed the sweep budget.
   options="$options --array=0-$((tasks - 1))%$parallel --no-requeue --output='$jobdir/%a.log'"
   ssh_do "cd '$remote_dir' && python3 '$jobdir/sweep.py' submit '$sha' '$checksum' $options $job" <<< "$manifests"
+elif [ "$mode" = compare ]; then
+  ssh_do "cd '$remote_dir' && python3 - compare '$sha' '$exp' '$input' '$runmode' $options --output='$jobdir/slurm.log' $job" \
+    < "$ROOT/scripts/oracle/sweep.py"
 else
   ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch $options --output='$jobdir/slurm.log' $job"
 fi |

@@ -6,13 +6,14 @@ sweep_results() {
   local current="experiment=exp1 input=input runmode=single candidate=$candidate pin=$job_pin"
   local clean difference detail report previous
   detail=$(sed -n 2p "$first")
-  clean="=oracle: PASS — $detail"
+  clean="=oracle: PASS — $detail job=4711_0"
   expect_item "read real array records" 0 "$clean
 =$totals PASS=3 FAIL=0 ERROR=0" EXPS="exp1 exp2" bash "$hpc" sweep-result
   expect_accept "real task summary repeats verbatim" test "$out" = "$subset_report"
-  expect_accept "one line per task result, in order" test "$subset_report" = "oracle: PASS — $detail
-oracle: PASS — $(sed -n 2p "$second")
-oracle: PASS — $(sed -n 2p "$last")
+  expect_accept "one line per task result, in order" test "$subset_report" = "scope: partial experiments=2
+oracle: PASS — $detail job=4711_0
+oracle: PASS — $(sed -n 2p "$second") job=4711_0
+oracle: PASS — $(sed -n 2p "$last") job=4711_1
 task: experiment=exp1 state=COMPLETED elapsed_seconds=90 cpus=4
 task: experiment=exp2 state=COMPLETED elapsed_seconds=30 cpus=2
 accounting: tasks=2 core_seconds=420 core_hours=0.116667
@@ -63,22 +64,22 @@ SSH
   mv "$jobs" "$tmp/saved-jobs" && cp -R "$tmp/saved-jobs" "$jobs" || exit 1
   if [ "$(id -u)" -ne 0 ]; then
     chmod 000 "$first" || exit 1
-    expect_item "unreadable record" 2 "=oracle: ERROR — $current files=0 — invalid verdict
+    expect_item "unreadable record" 2 "=oracle: ERROR — $current files=0 — invalid verdict job=unknown
 =$totals PASS=2 FAIL=0 ERROR=1" EXPS="exp1 exp2" bash "$hpc" sweep-result
     chmod 600 "$first" || exit 1
   fi
   difference="$current files=unknown — exp1: candidate $candidate differs from pin $job_pin"
   printf 'FAIL\n%s\n' "$difference" > "$first"
-  expect_item "one difference" 1 "=oracle: FAIL — $difference
+  expect_item "one difference" 1 "=oracle: FAIL — $difference job=unknown
 =$totals PASS=2 FAIL=1 ERROR=0" EXPS="exp1 exp2" bash "$hpc" sweep-result
   expect_item "make reports a difference" 2 "=$totals PASS=2 FAIL=1 ERROR=0" make -s sweep-result EXPS="exp1 exp2"
   printf 'ERROR\n%s files=0 — broken on login7 in %s\n' "${current/single/mpi}" "$item_dir" > "$second"
-  expect_item "error after difference" 2 "=oracle: ERROR — ${current/single/mpi} files=0 — broken on <cluster-host> in <cluster-dir>
+  expect_item "error after difference" 2 "=oracle: ERROR — ${current/single/mpi} files=0 — broken on <cluster-host> in <cluster-dir> job=unknown
 =$totals PASS=1 FAIL=1 ERROR=1" EXPS="exp1 exp2" bash "$hpc" sweep-result
   printf 'FAIL\n%s files=0 — the candidate build or run failed\n' "${current/exp1/exp2}" > "$last"
   rm "$first" || exit 1
-  expect_item "difference after errors" 2 "=oracle: ERROR — $current files=0 — missing verdict
-=oracle: FAIL — ${current/exp1/exp2} files=0 — the candidate build or run failed
+  expect_item "difference after errors" 2 "=oracle: ERROR — $current files=0 — missing verdict job=unknown
+=oracle: FAIL — ${current/exp1/exp2} files=0 — the candidate build or run failed job=unknown
 =$totals PASS=0 FAIL=1 ERROR=2" EXPS="exp1 exp2" bash "$hpc" sweep-result
 
   # Use the serial tasks to test independent damage in a single request.
@@ -124,7 +125,7 @@ $id files=4 — $reason"
       cut|tail|encoding|directory|symlink|parent-link) ;;
       *) printf '%s\n' "$record" > "$path" ;;
     esac
-    expected="$expected=oracle: ERROR — $id files=0 — invalid verdict"$'\n'
+    expected="$expected=oracle: ERROR — $id files=0 — invalid verdict job=unknown"$'\n'
   done
   expect_item "damaged records do not mask valid ones" 2 "${expected}=sweep: candidate=$candidate experiments=26 cases=26 PASS=1 FAIL=0 ERROR=25" \
     EXPS="$selected 52" bash "$hpc" sweep-result
