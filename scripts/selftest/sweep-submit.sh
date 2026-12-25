@@ -23,7 +23,8 @@ echo "Account proj-9 on quartz"
 echo "login7" >&2
 if [ -n "${WINNER-}" ]; then echo current > "$WINNER/verdict"; echo latest > "$WINNER/slurm.log"; exit 1; fi
 [ -z "${STUB_REJECT-}" ] || exit "$STUB_REJECT"
-echo "Submitted batch job ${STUB_ID-${ARRAY_ID-4711}} on cluster quartz"
+if [ "${STUB_ACTION-}" = run ]; then find "$2/sweeps" -name 'pending.*' > "$STUB_TOOLS/pending"; fi
+[ -n "${STUB_SILENT-}" ] || echo "Submitted batch job ${STUB_ID-${ARRAY_ID-4711}} on cluster quartz"
 if [ -n "${STUB_WATCH-}" ]; then
   tries=0
   until grep -q 'batch job 4711' "$STUB_WATCH"; do
@@ -34,7 +35,8 @@ if [ -n "${STUB_WATCH-}" ]; then
 fi
 if [ "${STUB_ACTION-}" = run ]; then
   [ ! -e "$STALE_DIR/verdict" ] && [ ! -e "$STALE_DIR/slurm.log" ] || exit 9
-  for task in 0 1; do
+  for list in "$3"/*.tsv; do
+    task=${list##*/}; task=${task%.tsv}
     SLURM_ARRAY_TASK_ID=$task PATH="$STUB_TOOLS:$PATH" /bin/bash "$@" > "$3/$task.log" 2>&1 || exit 7
   done
 elif [ -z "${STUB_ID-}${LATE_DROP-}" ] && [ "${STUB_SBATCH-0}" != 2 ] && [ "${STUB_ACTION-}" != skip ]; then

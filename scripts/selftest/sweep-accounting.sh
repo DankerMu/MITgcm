@@ -3,8 +3,7 @@ sweep_accounting() {
   local -x ACCOUNT_ROWS="$tmp/allocations" ACCOUNT_IDS=517 EXPS="exp1 exp2"
   local rev totals receipt report i expected bad failed history prior n=0
   # The same experiment names already have array records for another candidate.
-  mkdir verification/exp1/input.{1..8} || exit 1
-  touch verification/exp1/input{,.1,.2,.3,.4,.5,.6,.7,.8}/eedata.mth || exit 1
+  mkdir verification/exp1/input.{1..8} && touch verification/exp1/input{,.1,.2,.3,.4,.5,.6,.7,.8}/eedata.mth || exit 1
   git add -f verification && git commit -qm 'test(oracle): nine inputs under all three modes' || exit 1
   rev=$(git rev-parse HEAD)
   totals="sweep: candidate=$rev experiments=2 cases=28"
@@ -20,6 +19,24 @@ sweep_accounting() {
   expect_item "plain comparison still counts" 0 "cases=1 PASS=1 FAIL=0 ERROR=0" EXPS=exp2 make -s sweep-result
   expect_accept "no fabricated core hours" test "${out#*core_hours=}" = "$out"
   expect_accept "no accounting for single-case history" test ! -s "$job_tools/accounting"
+  # The job script can publish a genuine PASS even if the receipt is unreadable.
+  local -x STALE_DIR="$serial"
+  local marker uncertain="=task: experiment=exp2 accounting unavailable
+=accounting: tasks=1 core_hours=unavailable
+=sweep: candidate=$rev experiments=1 cases=1 PASS=1 FAIL=0 ERROR=0"
+  expect_item "damaged first receipt" 2 "submission failed" EXPS=exp2 STUB_ACTION=run STUB_ID=42x bash "$hpc" sweep
+  marker=$(cat "$job_tools/pending")
+  expect_accept "pending before task execution" test -f "$marker"
+  expect_item "first receipt unknown" 2 "$uncertain" EXPS=exp2 bash "$hpc" sweep-result
+  expect_item "rejected retry" 2 "submission failed" EXPS=exp2 STUB_REJECT=1 bash "$hpc" sweep
+  expect_item "retry preserves uncertainty" 2 "$uncertain" EXPS=exp2 bash "$hpc" sweep-result
+  expect_accept "unknown first job has no query" test ! -s "$job_tools/accounting"
+  if [ -f "$marker" ]; then
+    mv "$marker" "$tmp/pending" && ln -s "$tmp/pending" "$marker" || exit 1
+    sweep_reject "linked pending record" "submission failed" EXPS=exp2 bash "$hpc" sweep
+    expect_accept "linked record untouched" test -L "$marker"
+    rm "$marker" && mv "$tmp/pending" "$marker" || exit 1
+  fi
   # Reverse task order. Job steps, the parent and similar IDs cannot earn time.
   cat > "$ACCOUNT_ROWS" <<'ROWS'
 517_1|COMPLETED|90|4
@@ -70,6 +87,21 @@ ROWS
     "=accounting: tasks=2 core_seconds=19200 core_hours=5.333333
 =task: experiment=exp2 state=CANCELLED elapsed_seconds=0 cpus=2" ACCOUNT_IDS=415,517 bash "$hpc" sweep-result
 
+  expect_item "no receipt" 2 "submission failed" EXPS=exp2 STUB_ACTION=run STUB_SILENT=1 STUB_SBATCH=1 bash "$hpc" sweep
+  expect_item "published verdict rules out rejection" 2 "$uncertain" EXPS=exp2 ACCOUNT_IDS=415 bash "$hpc" sweep-result
+  echo '416_0|TIMEOUT|90|4' >> "$ACCOUNT_ROWS"
+  expect_item "prior time limit" 2 "time limit" EXPS=exp2 ARRAY_ID=416 ACCOUNT_IDS=416 STUB_ACTION=skip bash "$hpc" sweep
+  expect_item "damaged rerun receipt" 2 "submission failed" EXPS=exp2 STUB_ACTION=run STUB_ID=42x STUB_SBATCH=1 bash "$hpc" sweep
+  : > "$job_tools/accounting"
+  expect_item "unknown rerun excludes old job" 2 "$uncertain" EXPS=exp2 ACCOUNT_IDS=416 bash "$hpc" sweep-result
+  rm "$serial/verdict" || exit 1
+  expect_item "unknown rerun cannot inherit timeout" 2 "missing verdict" EXPS=exp2 ACCOUNT_IDS=416 bash "$hpc" sweep-result
+  expect_accept "unknown rerun skips stale job ID" test ! -s "$job_tools/accounting"
+  expect_item "pending leaves sibling intact" 2 "=task: experiment=exp1 state=TIMEOUT elapsed_seconds=2400 cpus=8
+=task: experiment=exp2 accounting unavailable" bash "$hpc" sweep-result
+  expect_item "pending leaves other candidate intact" 0 "core_seconds=420" \
+    REV="$candidate" ACCOUNT_IDS=4711 ACCOUNT_ROWS= bash "$hpc" sweep-result
+
   # Change the order of the IDs once more and create a fully valid result set.
   ACCOUNT_IDS=715
   printf '%s\n' '715_0|COMPLETED|30|6' '715_1|COMPLETED|45|4' > "$ACCOUNT_ROWS"
@@ -83,6 +115,10 @@ ROWS
   expect_item "rejected array has no allocation" 2 "submission failed" STUB_REJECT=1 ARRAY_ID=717 bash "$hpc" sweep
   expect_item "rejection preserves latest accepted accounting" 0 "$expected" make -s sweep-result
   expect_accept "complete accounting repeats" test "$out" = "$report"
+  mkdir "$serial/slurm.log" || exit 1
+  sweep_reject "partial staging after acceptance" "submission failed" bash "$hpc" sweep
+  rmdir "$serial/slurm.log" || exit 1
+  expect_item "staging failure restores accounting" 0 "$expected" bash "$hpc" sweep-result
   # Reading an older candidate must still pick the original allocation.
   expect_item "candidate-specific accounting" 0 "=accounting: tasks=2 core_seconds=420 core_hours=0.116667" \
     REV="$candidate" ACCOUNT_IDS=4711 ACCOUNT_ROWS= bash "$hpc" sweep-result
@@ -92,12 +128,14 @@ ROWS
   expect_item "nonzero sacct with output" 2 "$failed" ACCOUNT_STATUS=9 bash "$hpc" sweep-result
   cat > "$stub/python3" <<'SH'
 #!/bin/bash
-if [ "${2-}" = summary ]; then export PATH=/nonexistent; fi
+if [ "${2-}" = summary ] || [ "${2-}" = submit ]; then export PATH=/nonexistent; fi
 exec "$ACCOUNT_PYTHON" "$@"
 SH
   chmod +x "$stub/python3" || exit 1
   expect_item "no accounting executable" 2 "$failed" ACCOUNT_PYTHON="$(command -v python3)" bash "$hpc" sweep-result
+  sweep_reject "failed launch after acceptance" "submission failed" ACCOUNT_PYTHON="$(command -v python3)" bash "$hpc" sweep
   rm "$stub/python3" || exit 1
+  expect_item "failed launch restores accounting" 0 "$expected" bash "$hpc" sweep-result
   for bad in '' '715_0|RUNNING|30|6' '715_0|TIMEOUT|30|6\n715_0|COMPLETED|30|6' \
     '715_0|COMPLETED|-1|6' '715_0|COMPLETED|9.5|6' '715_0|COMPLETED|30|0' '715_0|COMPLETED|30|' \
     '715_0|COMPLETED|0|0' '715_0|CANCELLED|10|0' '715_0|TIMEOUT|18446744073709551616|8' \

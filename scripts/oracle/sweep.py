@@ -165,10 +165,14 @@ def case_directory(root, case, commit):
     return directory
 
 
-def record_batch(batch, commit, array, manifests):
+def task_marker(folder, commit, exp):
+    # Fixed-length name even for experiments near the filename length limit.
+    return folder / ("pending." + report_digest(commit, exp))
+
+
+def record_batch(batch, commit, array, experiments):
     """Record acceptance order, independent of completion order or job ID rollover."""
     (batch / "job-id").write_text(array + "\n")
-    experiments = [task.partition("\t")[0] for task in manifests]
     line = "\t".join([batch.name, array, *experiments]) + "\n"
     # One append per accepted array. Disjoint experiments may run concurrently.
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -188,6 +192,9 @@ def submit(commit, digest, *options):
     if batch.parent != root / "sweeps":
         raise ValueError("invalid batch directory")
     manifests = checked_manifests(sys.stdin.buffer.read(), digest)
+    experiments = [task.partition("\t")[0] for task in manifests]
+    markers = [task_marker(batch.parent, commit, exp) for exp in experiments]
+    record_names = ("verdict", "slurm.log")
     records = []
     for index, manifest in enumerate(manifests):
         records.extend(case_directory(root, row.split("\t"), commit) for row in manifest.splitlines())
@@ -204,9 +211,24 @@ def submit(commit, digest, *options):
                 return  # A newer publication wins.
             saved.unlink()
 
+    def rollback_marker(path):
+        if restore:
+            path.unlink()
+
     with ExitStack() as cleanup:
+        # A task may publish a verdict before we receive a usable ID. A
+        # rejected retry must leave an earlier uncertain submission pending.
+        for marker in markers:
+            try:
+                marker.touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                info = marker.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size:
+                    raise ValueError("invalid pending task")
+            else:
+                cleanup.callback(rollback_marker, marker)
         for index, directory in enumerate(records):
-            for name in ("verdict", "slurm.log"):
+            for name in record_names:
                 path, saved = directory / name, batch / f"{index}.{name}"
                 if path.is_symlink() or path.is_dir():
                     raise ValueError("invalid sweep record")
@@ -223,11 +245,15 @@ def submit(commit, digest, *options):
                 announced |= b"Submitted" in line  # Even a damaged receipt can mean acceptance.
                 match = re.match(rb"^Submitted batch job ([1-9][0-9]*)(?=\s|$)", line)
                 if match and not accepted:
-                    record_batch(batch, commit, match[1].decode(), manifests)
+                    record_batch(batch, commit, match[1].decode(), experiments)
+                    for marker in markers:
+                        marker.unlink()
                     print(match[0].decode(), flush=True)
                     accepted = True
             status = job.wait()
-            restore = not announced and 0 < status < 128
+            # Newly published output also rules out a definite rejection.
+            restore = (not announced and 0 < status < 128 and
+                       not any(os.path.lexists(d / name) for d in records for name in record_names))
     return status if accepted and status in (0, 1) else 2
 
 
@@ -334,6 +360,7 @@ def accounting(tasks, submitting):
 
 def task_usage(root, commit, batch, manifests):
     expected = {m.partition("\t")[0]: m for m in manifests}
+    pending = {exp for exp in expected if os.path.lexists(task_marker(root / "sweeps", commit, exp))}
     try:
         latest = task_history(root / "sweeps", commit)
     except (ValueError, OSError, RuntimeError):
@@ -341,6 +368,9 @@ def task_usage(root, commit, batch, manifests):
     usage = {}
     tasks = collections.defaultdict(list)
     for exp, manifest in expected.items():
+        if exp in pending:
+            usage[exp] = None
+            continue
         if exp not in latest and not batch:
             continue
         usage[exp] = None  # Preserve other tasks' timing even if this manifest was lost.
