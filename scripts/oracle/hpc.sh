@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/oracle/hpc.sh — drive the oracle on the verification cluster.
 #
+#   hpc.sh sweep                               submit REV, optionally restricted by EXPS
 #   hpc.sh ref [EXP] [INPUT] [RUNMODE]            prepare the pinned reference
 #   hpc.sh compare [EXP] [REV] [INPUT] [RUNMODE]  compare REV (default HEAD)
 #   hpc.sh result  [EXP] [REV] [INPUT] [RUNMODE]  read only this case's verdict
@@ -44,9 +45,10 @@ die() {
 
 mode="${1:-}"
 case "$mode" in
+  sweep) ;;
   ref) input=${3:-input} runmode=${4-} ;;
   compare | result) input=${4:-input} runmode=${5-} ;;
-  *) die "usage: hpc.sh {ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]} [INPUT] [RUNMODE]" ;;
+  *) die "usage: hpc.sh sweep | {ref [EXP] | compare [EXP] [REV] | result [EXP] [REV]} [INPUT] [RUNMODE]" ;;
 esac
 
 if [ -f "$ROOT/.hpc.env" ]; then
@@ -71,38 +73,54 @@ pin=$(constraint refactor_contract.oracle.pin) || exit 2
 flags=$(constraint refactor_contract.oracle.genmake_flags) || exit 2
 printf '%s\n' "$flags" | grep -Eq '^[A-Za-z0-9_=. -]*$' ||
   die "refactor_contract.oracle.genmake_flags holds characters outside [A-Za-z0-9_=. -]: \"$flags\""
-exp="${2:-}"
-if [ -z "$exp" ]; then
-  exp=$(constraint refactor_contract.oracle.smoke_experiment) || exit 2
-fi
-if [ "$exp" = cpl_aim+ocn ]; then
-  runmode=${runmode:-coupled}
-  code=code_cpl
-  mpi_mode=coupled
-else
-  runmode=${runmode:-single}
-  code=code
-  mpi_mode=mpi
-fi
 # Each component is a single directory and a literal word in an SSH command.
 check_component() {
   local LC_ALL=C
   case "$1" in ''|.|..|*[!A-Za-z0-9_.+-]*) die "invalid $2 name" ;; esac
 }
-check_component "$exp" experiment
-check_component "$input" input
-check_component "$runmode" "run mode"
-
-if [ "$mode" = ref ]; then
-  sha="$pin"
-else
-  sha=$(git -C "$ROOT" rev-parse --verify --quiet --end-of-options "${3:-HEAD}^{commit}") ||
-    die "\"${3:-HEAD}\" is not a commit"
-fi
 git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null ||
   die "oracle pin \"$pin\" is not in this clone — fetch full history"
-git -C "$ROOT" cat-file -e "$sha:verification/$exp/$code" 2>/dev/null ||
-  die "experiment \"$exp\" has no verification/$exp/$code at $sha"
+if [ "$mode" = sweep ]; then
+  [ "$#" -eq 1 ] && [ -z "${EXP-}${INPUT-}${RUNMODE-}" ] || die "sweep takes EXPS, not single-case options"
+  check_component "$optfile" optfile
+  [[ $pin =~ ^[0-9a-f]{40}$ && $partition =~ ^[A-Za-z0-9_.,+-]*$ && $flags != *$'\n'* ]] ||
+    die "invalid sweep settings"
+  parallel=$(constraint refactor_contract.oracle.sweep.max_parallel_jobs 2>/dev/null) || die "cannot read max_parallel_jobs"
+  hours=$(constraint refactor_contract.oracle.sweep.max_core_hours 2>/dev/null) || die "cannot read max_core_hours"
+  plan=$(uv run --offline --no-project -- python "$ROOT/scripts/oracle/sweep.py" plan "$cpus" "$parallel" "$hours" 2>/dev/null) ||
+    die "invalid sweep scope or limits (each task needs at least one minute)"
+  read -r sha tasks minutes use_mpi checksum <<< "$plan"
+  [[ $sha =~ ^[0-9a-f]{40}$ && $tasks =~ ^[1-9][0-9]*$ && $minutes =~ ^[1-9][0-9]*$ &&
+     $use_mpi =~ ^(yes|no)$ && $checksum =~ ^[0-9a-f]{64}$ ]] || die "cannot read sweep plan"
+else
+  exp="${2:-}"
+  if [ -z "$exp" ]; then
+    exp=$(constraint refactor_contract.oracle.smoke_experiment) || exit 2
+  fi
+  if [ "$exp" = cpl_aim+ocn ]; then
+    runmode=${runmode:-coupled}
+    code=code_cpl
+    mpi_mode=coupled
+  else
+    runmode=${runmode:-single}
+    code=code
+    mpi_mode=mpi
+  fi
+  check_component "$exp" experiment
+  check_component "$input" input
+  check_component "$runmode" "run mode"
+
+  if [ "$mode" = ref ]; then
+    sha="$pin"
+  else
+    sha=$(git -C "$ROOT" rev-parse --verify --quiet --end-of-options "${3:-HEAD}^{commit}") ||
+      die "\"${3:-HEAD}\" is not a commit"
+  fi
+  git -C "$ROOT" cat-file -e "$sha:verification/$exp/$code" 2>/dev/null ||
+    die "experiment \"$exp\" has no verification/$exp/$code at $sha"
+  use_mpi=no
+  [ "$runmode" != "$mpi_mode" ] || use_mpi=yes
+fi
 
 # ssh's own messages can hold the resolved address, so no call may show them.
 ssh_do() {
@@ -164,23 +182,28 @@ for kind in dir host user node; do
 done
 remote_dir=$(printf '%s\n' "$remote_names" | sed -n 's/^dir //p' | sed -n 1p)
 case "$remote_dir" in
+  *"'"*) die "invalid cluster directory" ;;
   /*) ;;
   *) die "MITGCM_HPC_DIR must resolve to an absolute path on the cluster" ;;
 esac
 remember_names "$local_names
 $remote_names"
-item="$exp/$input/$runmode"
-# A requested input set or run mode can itself match a private name.
-display=$(printf '%s\n' "$item" | redact) || die "cannot redact the case"
-IFS=/ read -r show_exp show_input show_mode <<< "$display"
-args="EXP=$show_exp INPUT=$show_input RUNMODE=$show_mode"
-if [ "$mode" = ref ]; then
-  jobdir="$remote_dir/references/$item/$pin" record=preparation
-  retry="re-run 'make oracle-ref $args'"
-  reference="reference for $show_exp input=$show_input runmode=$show_mode at $pin"
+if [ "$mode" = sweep ]; then
+  display="experiments=$tasks minutes-per-task=$minutes"
 else
-  jobdir="$remote_dir/jobs/$item/$sha" record=verdict
-  retry="re-check with 'make compare-result $args REV=$sha'"
+  item="$exp/$input/$runmode"
+  # A requested input set or run mode can itself match a private name.
+  display=$(printf '%s\n' "$item" | redact) || die "cannot redact the case"
+  IFS=/ read -r show_exp show_input show_mode <<< "$display"
+  args="EXP=$show_exp INPUT=$show_input RUNMODE=$show_mode"
+  if [ "$mode" = ref ]; then
+    jobdir="$remote_dir/references/$item/$pin" record=preparation
+    retry="re-run 'make oracle-ref $args'"
+    reference="reference for $show_exp input=$show_input runmode=$show_mode at $pin"
+  else
+    jobdir="$remote_dir/jobs/$item/$sha" record=verdict
+    retry="re-check with 'make compare-result $args REV=$sha'"
+  fi
 fi
 
 finish() {
@@ -234,7 +257,7 @@ fi
 # Only literal names from this sinfo call are schedulable, not saved names or
 # the domain-qualified aliases added for redaction. Some nodes lack MPI.
 placement=""
-if [ "$runmode" = "$mpi_mode" ]; then
+if [ "$use_mpi" = yes ]; then
   # Keep trailing newlines so a second empty value cannot look like one node.
   selected=$(git -C "$ROOT" config --local --no-includes --get-all mitgcm.mpiNode 2>/dev/null && printf .)
   case $? in
@@ -279,7 +302,16 @@ git -C "$ROOT" push --quiet "$host:$remote_dir/repo.git" $refspecs > /dev/null 2
   die "git push to the cluster repository failed (exit status $?)"
 
 # ── Send the harness and submit ────────────────────────────────
-ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
+if [ "$mode" = sweep ]; then
+  created=$(ssh_do "cd '$remote_dir' && mkdir -p sweeps && test ! -L sweeps && mktemp -d 'sweeps/$sha.XXXXXXXXXX'") ||
+    die "cannot create sweep batch"
+  created=${created##*$'\n'}
+  [[ $created =~ ^sweeps/$sha\.[a-zA-Z0-9]{10}$ ]] || die "invalid sweep directory"
+  jobdir="$remote_dir/$created"
+  ssh_do "cat > '$jobdir/sweep.py'" < "$ROOT/scripts/oracle/sweep.py" > /dev/null || die "cannot upload sweep.py"
+else
+  ssh_do "mkdir -p '$jobdir'" > /dev/null || die "cannot create the job directory on the cluster (exit status $?)"
+fi
 ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
   die "cannot upload job.sh (exit status $?)"
 nc_version=$(constraint refactor_contract.oracle.netcdf_fortran.version) || exit 2
@@ -287,18 +319,28 @@ nc_dev=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha25
 nc_lib=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256) || exit 2
 ssh_do "cat > '$jobdir/netcdf-fortran.py'" < "$ROOT/scripts/oracle/netcdf-fortran.py" > /dev/null ||
   die "cannot upload the NetCDF Fortran installer"
-job="'$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'"
 # SSH or shell startup can return the same status as job.sh. Require this
 # invocation to acknowledge preparation or publication before using its result.
 nc_request="netcdf-$$-$RANDOM-$RANDOM"
+if [ "$mode" = sweep ]; then
+  job="'$jobdir/job.sh' '$remote_dir' '$jobdir' '$pin' '$sha' '$optfile' '$cpus' sweep '$flags'"
+  # A batch has no single verdict to publish on preflight failure.
+  prepare="install=\$(python3 '$jobdir/netcdf-fortran.py' prepare '$remote_dir') &&
+    printf '%s\\n' \"\$install\" | grep -Eq '^[^ ]+ [0-9a-f]{64}$' && echo '$nc_request ready'"
+else
+  job="'$jobdir/job.sh' '$remote_dir' '$exp' '$pin' '$sha' '$optfile' '$cpus' '$mode' '$flags' '$input' '$runmode'"
+  prepare="NC_REQUEST=$nc_request bash $job prepare-netcdf"
+fi
 nc_reply=$(printf '%s %s %s\n' "$nc_version" "$nc_dev" "$nc_lib" |
-  ssh_do "cd '$remote_dir' && cat > '$jobdir/netcdf-fortran.pin' && NC_REQUEST=$nc_request bash $job prepare-netcdf")
+  ssh_do "cd '$remote_dir' && cat > '$jobdir/netcdf-fortran.pin' && $prepare")
 case "$?:${nc_reply##*$'\n'}" in
   "0:$nc_request ready") ;;
-  "2:$nc_request published") finish 2 ;;
+  "2:$nc_request published")
+    [ "$mode" != sweep ] || die "sweep preparation failed"
+    finish 2 ;;
   *) die "cannot prepare NetCDF Fortran on the login node" ;;
 esac
-if [ "$runmode" = "$mpi_mode" ]; then
+if [ "$use_mpi" = yes ]; then
   version=$(constraint refactor_contract.oracle.openmpi_version) || exit 2
   digest=$(constraint refactor_contract.oracle.openmpi_sha256) || exit 2
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $digest =~ ^[0-9a-f]{64}$ ]] || die "invalid Open MPI pin"
@@ -313,7 +355,7 @@ if [ "$runmode" = "$mpi_mode" ]; then
     [ "${statuses[*]}" = "0 0" ] || die "cannot stage Open MPI (download, transfer or checksum failure)"
   fi
 fi
-if [ "$mode" = compare ]; then
+if [ "$mode" != ref ]; then
   ssh_do "cat > '$jobdir/compare-runs.py'" < "$ROOT/scripts/oracle/compare-runs.py" > /dev/null ||
     die "cannot upload compare-runs.py (exit status $?)"
 fi
@@ -324,13 +366,22 @@ echo "oracle: submitting $mode for $display at ${sha:0:9} (pin ${pin:0:9}) and w
 # so only a missing job-number line means the submission itself was rejected.
 # That line is streamed: it must reach the user even if the connection drops.
 # -a: a banner that is not UTF-8 must not make grep treat the output as binary.
-ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch --wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes --output='$jobdir/slurm.log' $job" |
+options="--wait --job-name=mitgcm-oracle ${partition:+--partition=$partition} $placement --ntasks=1 --cpus-per-task=$cpus --time=$minutes"
+if [ "$mode" = sweep ]; then
+  # Requeuing resets Slurm's task time limit and could exceed the sweep budget.
+  options="$options --array=0-$((tasks - 1))%$parallel --no-requeue --output='$jobdir/%a.log'"
+  ssh_do "cd '$remote_dir' && python3 '$jobdir/sweep.py' submit '$sha' '$checksum' $options $job" <<< "${plan#*$'\n'}"
+else
+  ssh_do "cd '$remote_dir' && rm -f '$jobdir/$record' '$jobdir/slurm.log' && sbatch $options --output='$jobdir/slurm.log' $job"
+fi |
   LC_ALL=C grep --line-buffered -aoE '^Submitted batch job [0-9]+'
 statuses=("${PIPESTATUS[@]}")
 if [ "${statuses[0]}" -eq 255 ]; then
+  [ "$mode" != sweep ] || die "SSH connection dropped. Check the array job before retrying"
   die "the SSH connection dropped while waiting; the job keeps running — $retry"
 fi
 [ "${statuses[1]}" -eq 0 ] || die "submission failed (exit status ${statuses[0]})"
+[ "$mode" != sweep ] || exit "${statuses[0]}"
 [ "$mode" != ref ] || finish "${statuses[0]}" # a build log may itself contain verdict words
 print_log cat
 finish

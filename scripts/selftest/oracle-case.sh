@@ -85,6 +85,8 @@ expect_item() {
   fi
 }
 
+. "$repo_root/scripts/selftest/sweep-submit.sh" || exit 1
+
 # Preparation must leave both the absence and the presence of a pin verdict intact.
 expect_item "prepare without a comparison" 0 "=oracle: $item_ref is ready" make -s oracle-ref
 expect_item "no verdict after preparation" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_pin"

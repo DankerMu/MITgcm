@@ -1,9 +1,12 @@
-"""List the comparison cases in a candidate commit without contacting the cluster.
+"""Enumerate comparison cases locally and hand a checked plan to Slurm.
 
 make sweep-list [REV=<commit>] prints the resolved commit and counts, followed
 by exp, input, run mode (TSV). Keep each experiment's builds together.
 """
 import collections
+import hashlib
+import json
+from pathlib import Path
 import os
 import re
 import subprocess
@@ -111,9 +114,82 @@ def sweep_scope(revision):
     return commit, cases
 
 
+def selected_tasks(cases):
+    """Keep the candidate's ordering, including adjacent modes for build reuse."""
+    tasks = {}
+    for case in cases:
+        tasks.setdefault(case.experiment, []).append(case)
+    full = len(tasks)
+    if "EXPS" in os.environ:
+        names = os.environ["EXPS"].split()
+        if not names or len(names) != len(set(names)) or not set(names) <= tasks.keys():
+            raise ValueError("invalid experiment selection")
+        tasks = {k: v for k, v in tasks.items() if k in names}
+    return full, list(tasks.values())
+
+
+def plan(commit, cases, cpus, parallel, hours):
+    if not all(re.fullmatch(r"[1-9][0-9]*", n) for n in (cpus, parallel, hours)):
+        raise ValueError("invalid sweep limits")
+    full, tasks = selected_tasks(cases)
+    minutes = int(hours) * 60 // (full * int(cpus))
+    # Slurm treats time=0 as unlimited. Reject values outside signed 32-bit
+    # option fields and the reserved high UINT16 values for cpus-per-task.
+    if not 1 <= minutes < 2**31 or int(parallel) >= 2**31 or int(cpus) >= 65534:
+        raise ValueError("invalid sweep resources")
+    mpi = any(case.runmode in ("mpi", "coupled") for task in tasks for case in task)
+    manifests = ["".join("\t".join(case) + "\n" for case in task) for task in tasks]
+    data = json.dumps(manifests) + "\n"
+    print(commit, len(tasks), minutes, "yes" if mpi else "no", hashlib.sha256(data.encode()).hexdigest())
+    print(data, end="")
+
+
+def submit(commit, digest, *options):
+    """On the login node, stage one immutable manifest per array index."""
+    root = Path.cwd()
+    batch = Path(__file__).resolve().parent
+    data = sys.stdin.buffer.read()
+    if batch.parent != root / "sweeps" or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("incomplete sweep transfer")
+    records = []
+    for index, manifest in enumerate(json.loads(data)):
+        for row in manifest.splitlines():
+            exp, name, mode = row.split("\t")
+            directory = root / "jobs" / component(exp) / component(name) / component(mode) / component(commit)
+            if directory.resolve() != directory:
+                raise ValueError("unexpected link in sweep output")
+            records.append(directory)
+        (batch / f"{index}.tsv").write_text(manifest)
+    # Clear selected results even if Slurm never starts a task. Keep other
+    # experiments, candidates and reference preparation records intact.
+    for directory in records:
+        for name in ("verdict", "slurm.log"):
+            try:
+                (directory / name).unlink()
+            except FileNotFoundError:
+                pass
+    # Keep the ID with the index-to-experiment map even if SSH disconnects
+    # during --wait. Never forward the scheduler banner or account details.
+    accepted = False
+    with subprocess.Popen(["sbatch", *options], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as job:
+        for line in job.stdout:
+            match = re.match(rb"^Submitted batch job ([1-9][0-9]*)(?=\s|$)", line)
+            if match and not accepted:
+                (batch / "job-id").write_bytes(match[1] + b"\n")
+                print(match[0].decode(), flush=True)
+                accepted = True
+        status = job.wait()
+    return status if accepted and status in (0, 1) else 2
+
+
 def main():
     try:
+        if sys.argv[1:2] == ["submit"]:
+            return submit(*sys.argv[2:])
         commit, cases = sweep_scope(os.environ.get("REV"))
+        if sys.argv[1:2] == ["plan"]:
+            plan(commit, cases, *sys.argv[2:])
+            return 0
     except (OSError, ValueError) as error:
         print(f"sweep: {error}", file=sys.stderr)
         return 2
