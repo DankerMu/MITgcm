@@ -5,6 +5,7 @@ by exp, input, run mode (TSV). Keep each experiment's builds together.
 """
 import collections
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from typing import NamedTuple
 
 
@@ -163,6 +165,26 @@ def case_directory(root, case, commit):
     return directory
 
 
+def task_marker(folder, commit, exp):
+    # Fixed-length name even for experiments near the filename length limit.
+    return folder / ("pending." + report_digest(commit, exp))
+
+
+def record_batch(batch, commit, array, experiments):
+    """Record acceptance order, independent of completion order or job ID rollover."""
+    (batch / "job-id").write_text(array + "\n")
+    line = "\t".join([batch.name, array, *experiments]) + "\n"
+    # One append per accepted array. Disjoint experiments may run concurrently.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(batch.parent / f"{commit}.tasks", flags, 0o600)
+    with os.fdopen(fd, "ab") as log:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("invalid task history")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        log.write(f"{report_digest(commit, line)}\t{line}".encode("ascii"))
+
+
 def submit(commit, digest, *options):
     """On the login node, stage one immutable manifest per array index."""
     root = Path.cwd()
@@ -170,6 +192,9 @@ def submit(commit, digest, *options):
     if batch.parent != root / "sweeps":
         raise ValueError("invalid batch directory")
     manifests = checked_manifests(sys.stdin.buffer.read(), digest)
+    experiments = [task.partition("\t")[0] for task in manifests]
+    markers = [task_marker(batch.parent, commit, exp) for exp in experiments]
+    record_names = ("verdict", "slurm.log")
     records = []
     for index, manifest in enumerate(manifests):
         records.extend(case_directory(root, row.split("\t"), commit) for row in manifest.splitlines())
@@ -186,9 +211,24 @@ def submit(commit, digest, *options):
                 return  # A newer publication wins.
             saved.unlink()
 
+    def rollback_marker(path):
+        if restore:
+            path.unlink()
+
     with ExitStack() as cleanup:
+        # A task may publish a verdict before we receive a usable ID. A
+        # rejected retry must leave an earlier uncertain submission pending.
+        for marker in markers:
+            try:
+                marker.touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                info = marker.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size:
+                    raise ValueError("invalid pending task")
+            else:
+                cleanup.callback(rollback_marker, marker)
         for index, directory in enumerate(records):
-            for name in ("verdict", "slurm.log"):
+            for name in record_names:
                 path, saved = directory / name, batch / f"{index}.{name}"
                 if path.is_symlink() or path.is_dir():
                     raise ValueError("invalid sweep record")
@@ -205,11 +245,15 @@ def submit(commit, digest, *options):
                 announced |= b"Submitted" in line  # Even a damaged receipt can mean acceptance.
                 match = re.match(rb"^Submitted batch job ([1-9][0-9]*)(?=\s|$)", line)
                 if match and not accepted:
-                    (batch / "job-id").write_bytes(match[1] + b"\n")
+                    record_batch(batch, commit, match[1].decode(), experiments)
+                    for marker in markers:
+                        marker.unlink()
                     print(match[0].decode(), flush=True)
                     accepted = True
             status = job.wait()
-            restore = not announced and 0 < status < 128
+            # Newly published output also rules out a definite rejection.
+            restore = (not announced and 0 < status < 128 and
+                       not any(os.path.lexists(d / name) for d in records for name in record_names))
     return status if accepted and status in (0, 1) else 2
 
 
@@ -219,7 +263,7 @@ def read_record(path):
     return path.read_bytes()
 
 
-def verdict(root, case, commit, pin):
+def verdict(root, case, commit, pin, timed_out=False):
     """Validate both record lines against the requested case, never a readiness file."""
     exp, name, mode = case
     identity = f"experiment={exp} input={name} runmode={mode} candidate={commit} pin={pin}"
@@ -239,7 +283,8 @@ def verdict(root, case, commit, pin):
                     re.fullmatch(re.escape(start) + rf"[1-9][0-9]* monitor lines and {count} files identical\.", reason)):
                 return status, detail
     except FileNotFoundError:
-        return "ERROR", f"{identity} files=0 — missing verdict"
+        reason = "time limit" if timed_out else "missing verdict"
+        return "ERROR", f"{identity} files=0 — {reason}"
     except (OSError, ValueError, RuntimeError):
         pass  # A broken file or a symlink loop invalidates just this case.
     return "ERROR", f"{identity} files=0 — invalid verdict"
@@ -249,24 +294,140 @@ def report_digest(request, report):
     return hashlib.sha256((request + report).encode()).hexdigest()
 
 
+def task_history(folder, commit):
+    latest = {}
+    # Check for missing rows as well as short writes. Only the log defines
+    # order, never the lexical order, modification time or value of an ID.
+    missing = {p.parent.name for p in folder.glob(f"{commit}.*/job-id")}
+    seen = set()
+    try:
+        data = read_record(folder / f"{commit}.tasks")
+    except FileNotFoundError:
+        if missing:
+            raise ValueError("missing task history")
+        return latest  # A candidate with only single-case comparisons has no array.
+    for record in data.decode("ascii").splitlines(keepends=True):
+        digest, _, line = record.partition("\t")
+        if report_digest(commit, line) != digest:
+            raise ValueError("incomplete task history")
+        line = line.rstrip("\n")
+        token, array, *experiments = line.split("\t")
+        if (not re.fullmatch(commit + r"\.[a-zA-Z0-9]{10}", token) or not re.fullmatch(r"[1-9][0-9]*", array)
+                or token in seen or not experiments or len(set(experiments)) != len(experiments)):
+            raise ValueError("invalid array receipt")
+        seen.add(token)
+        for index, exp in enumerate(experiments):
+            latest[component(exp)] = folder / token, array, index
+        missing.discard(token)
+    if missing or not latest:
+        raise ValueError("incomplete task history")
+    return latest
+
+
+def allocation(fields):
+    """Accept only final Slurm allocations. Never expose account or cancellation details."""
+    if len(fields) != 3:
+        return None
+    state, elapsed, cpus = fields
+    if re.fullmatch(r"CANCELLED(?: by [0-9]+|\+)?", state):
+        state = "CANCELLED"
+    terminal = ("COMPLETED", "TIMEOUT", "FAILED", "CANCELLED", "BOOT_FAIL", "DEADLINE",
+                "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "REVOKED")
+    # A broken or truncated field must not inflate the total. Slurm counters
+    # fit in unsigned 64-bit integers. A cancelled pending job used no CPUs.
+    if state not in terminal or not all(re.fullmatch(r"[0-9]{1,20}", n) and int(n) < 2**64 for n in (elapsed, cpus)):
+        return None
+    if int(cpus) == 0 and (int(elapsed) or state not in ("CANCELLED", "DEADLINE", "REVOKED")):
+        return None
+    return state, int(elapsed), int(cpus)
+
+
+def accounting(tasks, submitting):
+    arrays = ",".join(sorted({key.partition("_")[0] for key in tasks}))
+    command = ["sacct", "-n", "-X", "-P", "--array", "-j", arrays, "-o", "JobID,State,ElapsedRaw,AllocCPUS"]
+    for attempt in range(2):
+        # Bound a stalled accounting service. Discard its diagnostics and any partial output.
+        result = subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        found = {}
+        for row in result.stdout.decode("ascii", errors="replace").splitlines():
+            key, *fields = row.split("|")
+            if key in tasks:  # JobID is array_index, excluding .batch, .extern and other steps.
+                found[key] = None if key in found else allocation(fields)
+        if not submitting or attempt or all(found.get(key) for key in tasks):
+            return found
+        time.sleep(2)  # Accounting can briefly lag sbatch --wait.
+
+
+def task_usage(root, commit, batch, manifests):
+    expected = {m.partition("\t")[0]: m for m in manifests}
+    pending = {exp for exp in expected if os.path.lexists(task_marker(root / "sweeps", commit, exp))}
+    try:
+        latest = task_history(root / "sweeps", commit)
+    except (ValueError, OSError, RuntimeError):
+        return dict.fromkeys(expected)
+    usage = {}
+    tasks = collections.defaultdict(list)
+    for exp, manifest in expected.items():
+        if exp in pending:
+            usage[exp] = None
+            continue
+        if exp not in latest and not batch:
+            continue
+        usage[exp] = None  # Preserve other tasks' timing even if this manifest was lost.
+        try:
+            directory, array, index = latest[exp]
+            if ((batch and directory != root / batch) or
+                    read_record(directory / "job-id") != (array + "\n").encode() or
+                    read_record(directory / f"{index}.tsv") != manifest.encode()):
+                continue
+            tasks[f"{array}_{index}"].append(exp)
+        except (KeyError, ValueError, OSError, RuntimeError):
+            continue  # Missing, malformed or linked receipt. Do not guess another task.
+    if tasks:
+        try:
+            found = accounting(tasks, batch)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return usage  # No usable scheduler response. Retain all case verdicts.
+        for key, experiments in tasks.items():
+            if len(experiments) == 1:  # A reused array ID cannot identify two experiments.
+                usage[experiments[0]] = found.get(key)
+    return usage
+
+
 def summary(directory, commit, pin, digest, request, batch, payload):
     """One read-only login-node invocation for both sweep and sweep-result."""
     root = Path(directory).resolve()
     manifests = checked_manifests((payload + "\n").encode(), digest)
     if batch and not re.fullmatch(rb"[1-9][0-9]*\n", read_record(root / batch / "job-id")):
         raise ValueError("no accepted submission")
+    usage = task_usage(root, commit, batch, manifests)
     counts = collections.Counter()
     rows = []
     for manifest in manifests:
         for row in manifest.splitlines():
-            status, detail = verdict(root, Case(*row.split("\t")), commit, pin)
+            case = Case(*row.split("\t"))
+            task = usage.get(case.experiment)
+            status, detail = verdict(root, case, commit, pin, task and task[0] == "TIMEOUT")
             counts[status] += 1
             rows.append(f"oracle: {status} — {detail}")
     if not rows:
         raise ValueError("empty sweep")
-    rows.append(f"sweep: candidate={commit} experiments={len(manifests)} cases={len(rows)} "
+    cases = len(rows)
+    total = 0
+    for exp, task in usage.items():
+        if task:
+            state, seconds, cores = task
+            rows.append(f"task: experiment={exp} state={state} elapsed_seconds={seconds} cpus={cores}")
+            total += seconds * cores
+        else:
+            rows.append(f"task: experiment={exp} accounting unavailable")
+    complete = all(usage.values())
+    if usage:
+        cost = f"core_seconds={total} core_hours={total / 3600:.6f}" if complete else "core_hours=unavailable"
+        rows.append(f"accounting: tasks={len(usage)} {cost}")
+    rows.append(f"sweep: candidate={commit} experiments={len(manifests)} cases={cases} "
                 f"PASS={counts['PASS']} FAIL={counts['FAIL']} ERROR={counts['ERROR']}")
-    status = 2 if counts["ERROR"] else int(bool(counts["FAIL"]))
+    status = 2 if counts["ERROR"] or not complete else int(bool(counts["FAIL"]))
     # Bind the complete reply, including the exit status, to this invocation.
     report = json.dumps([status, rows])
     print(report_digest(request, report), report)

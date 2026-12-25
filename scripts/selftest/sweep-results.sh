@@ -13,6 +13,9 @@ sweep_results() {
   expect_accept "one line per task result, in order" test "$subset_report" = "oracle: PASS — $detail
 oracle: PASS — $(sed -n 2p "$second")
 oracle: PASS — $(sed -n 2p "$last")
+task: experiment=exp1 state=COMPLETED elapsed_seconds=90 cpus=4
+task: experiment=exp2 state=COMPLETED elapsed_seconds=30 cpus=2
+accounting: tasks=2 core_seconds=420 core_hours=0.116667
 $totals PASS=3 FAIL=0 ERROR=0"
 
   # Read with invalid installation and scheduling settings, through a transport
