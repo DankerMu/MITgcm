@@ -85,16 +85,6 @@ expect_item() {
   fi
 }
 
-# Format fields directly: a pin ending in 4 also contains "4 files=".
-expected_pass() {
-  local input=${4:-input} cand=${5:-$job_same} pin=${6:-$job_pin}
-  echo "=oracle: PASS — experiment=$1 input=$input runmode=$2 candidate=$cand pin=$pin files=$3 — $1: candidate $cand reproduces pin $pin — compare: 1 monitor lines and $3 files identical."
-}
-item_pass=$(expected_pass exp1 single 4)
-item_mpi=$(expected_pass exp1 mpi 28)
-
-. "$repo_root/scripts/selftest/sweep-submit.sh" || exit 1
-
 # Preparation must leave both the absence and the presence of a pin verdict intact.
 expect_item "prepare without a comparison" 0 "=oracle: $item_ref is ready" make -s oracle-ref
 expect_item "no verdict after preparation" 2 "no verdict recorded" bash "$hpc" result exp1 "$job_pin"
@@ -163,6 +153,14 @@ compare_item() {
     expect_item "$label readback by revision through make" 2 "$line" make -s compare-result REV="$4"
   fi
 }
+# Format fields directly: a pin ending in 4 also contains "4 files=".
+expected_pass() {
+  local input=${4:-input} cand=${5:-$job_same} pin=${6:-$job_pin}
+  echo "=oracle: PASS — experiment=$1 input=$input runmode=$2 candidate=$cand pin=$pin files=$3 — $1: candidate $cand reproduces pin $pin — compare: 1 monitor lines and $3 files identical."
+}
+item_pass=$(expected_pass exp1 single 4)
+item_mpi=$(expected_pass exp1 mpi 28)
+. "$repo_root/scripts/selftest/sweep-submit.sh" || exit 1
 expect_item "defaults" 0 "$item_pass" make -s compare
 expect_item "explicit defaults" 0 "$item_pass" make -s compare-result EXP=exp1 INPUT=input RUNMODE=single REV="$job_same"
 expect_accept "NetCDF fetched each package once" test "$(cat "$item_dir/fetches")" = \

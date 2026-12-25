@@ -17,6 +17,7 @@ sweep_submissions() {
 #!/bin/bash
 printf '%s\n' "$@" >> "$STUB_TOOLS/submissions"
 while [[ "$1" == --* ]]; do shift; done
+if [ "$8" = compare ]; then exit "${STUB_REJECT:?}"; fi # No receipt, worker or log.
 [ "$2" -ef . ] && [ "$1" = "$3/job.sh" ] && [ "$8" = sweep ] || exit 9
 echo "$3" > "$STUB_TOOLS/batch"
 echo "Account proj-9 on quartz"

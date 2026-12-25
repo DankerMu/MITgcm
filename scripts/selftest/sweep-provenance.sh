@@ -16,9 +16,23 @@ $timeout
   rm "$mpi" || exit 1
   expect_item "only unfinished sibling timed out" 2 "$completed
 $timeout" bash "$hpc" sweep-result
+  cp "$STALE_DIR/slurm.log" "$tmp/completed-log" || exit 1
+  printf '#!/bin/bash\nif [ "${2-}" = compare ]; then export PATH=/nonexistent; fi\nexec "%s" "$@"\n' \
+    "$(command -v python3)" > "$stub/python3" && chmod +x "$stub/python3" || exit 1
+  sweep_reject "cannot launch single scheduler" "submission failed" STUB_REJECT=1 make -s compare
+  rm "$stub/python3" || exit 1
+  expect_item "launch failure preserves earlier result" 2 "$completed
+$timeout" make -s sweep-result
+  expect_item "reject completed case" 2 "submission failed (exit status 1)" STUB_REJECT=1 make -s compare
+  expect_item "reject timed out case" 2 "submission failed (exit status 1)" STUB_REJECT=1 make -s compare RUNMODE=mpi
+  expect_item "single rejection preserves both jobs" 2 "$completed
+$timeout" make -s sweep-result
+  expect_accept "single rejection preserves log" cmp "$tmp/completed-log" "$STALE_DIR/slurm.log"
   stub="$tmp/stub" expect_item "single interrupted before worker startup" 2 "no verdict recorded" \
     STUB_ACTION=skip make -s compare
   expect_item "interrupted case cannot inherit old timeout" 2 "$absent" bash "$hpc" sweep-result
+  expect_item "reject interrupted single retry" 2 "submission failed" STUB_REJECT=1 make -s compare
+  expect_item "single retry preserves interruption" 2 "$absent" make -s sweep-result
   expect_item "single read sees no verdict" 2 "no verdict recorded" make -s compare-result
   stub="$tmp/stub" expect_item "prepare after interruption" 0 "=oracle: $item_ref is ready" make -s oracle-ref
   expect_item "array retry rejected after interruption" 2 "submission failed" STUB_REJECT=1 bash "$hpc" sweep
@@ -27,6 +41,7 @@ $timeout" bash "$hpc" sweep-result
   sweep_reject "staging interrupted after single marker" "submission failed" bash "$hpc" sweep
   rmdir "$mpi" || exit 1
   expect_item "partial staging restores interruption" 2 "$absent" bash "$hpc" sweep-result
+  expect_item "reject previous single success" 2 "submission failed" STUB_REJECT=1 REV="$job_same" make -s compare
   expect_item "other candidate keeps both jobs" 0 "$item_pass job=4711
 $item_mpi job=720_0" ACCOUNT_IDS=720 REV="$job_same" make -s sweep-result
   echo '817_0|TIMEOUT|2400|8' >> "$ACCOUNT_ROWS"
@@ -51,6 +66,9 @@ ${timeout/811_0/812_0}"
   rm "$marker" && echo corrupt > "$marker" || exit 1
   stub="$tmp/stub" sweep_reject "invalid single marker" "submission failed" STUB_ACTION=skip make -s compare
   expect_accept "invalid marker preserved previous evidence" cmp "$tmp/pin-completed" "$STALE_DIR/verdict"
+  rm "$marker" || exit 1
+  expect_item "uncertain single submission" 2 "SSH connection dropped" STUB_REJECT=255 make -s compare
+  expect_item "uncertain single hides old success" 2 "=oracle: ERROR — $identity — missing verdict job=unknown" make -s sweep-result
 }
 
 sweep_provenance() {

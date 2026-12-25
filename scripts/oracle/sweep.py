@@ -14,6 +14,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import NamedTuple
 
@@ -194,11 +195,23 @@ def submit(commit, digest, *options):
     manifests = checked_manifests(sys.stdin.buffer.read(), digest)
     experiments = [task.partition("\t")[0] for task in manifests]
     markers = [task_marker(batch.parent, commit, exp) for exp in experiments]
-    record_names = ("verdict", "slurm.log", "compare-attempt")
     records = []
     for index, manifest in enumerate(manifests):
         records.extend(case_directory(root, row.split("\t"), commit) for row in manifest.splitlines())
         (batch / f"{index}.tsv").write_text(manifest)
+    return launch(batch, records, markers, options, (commit, experiments))
+
+
+def submit_one(commit, exp, name, mode, *options):
+    directory = case_directory(Path.cwd(), Case(exp, name, mode), commit)
+    with tempfile.TemporaryDirectory(dir=directory) as saved:
+        return launch(Path(saved), [directory], [directory / "compare-attempt"], options)
+
+
+def launch(batch, records, markers, options, array=None):
+    # Single attempts supersede array timeouts for this case until the next
+    # array takes ownership. Rejection restores the previous owner.
+    record_names = ("verdict", "slurm.log", "compare-attempt") if array else ("verdict", "slurm.log")
     # Withdraw stale evidence before sbatch can launch a task. Roll back
     # partial staging and definite rejection, never an uncertain submission.
     restore = True
@@ -237,7 +250,7 @@ def submit(commit, digest, *options):
                 except FileNotFoundError:
                     continue
                 cleanup.callback(release, saved, path)
-        # Record the array ID immediately. Never forward the account banner.
+        # Stream the job ID immediately. Never forward the account banner.
         accepted = announced = False
         with subprocess.Popen(["sbatch", *options], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as job:
             restore = False
@@ -245,16 +258,18 @@ def submit(commit, digest, *options):
                 announced |= b"Submitted" in line  # Even a damaged receipt can mean acceptance.
                 match = re.match(rb"^Submitted batch job ([1-9][0-9]*)(?=\s|$)", line)
                 if match and not accepted:
-                    record_batch(batch, commit, match[1].decode(), experiments)
-                    for marker in markers:
-                        marker.unlink()
+                    if array:
+                        commit, experiments = array
+                        record_batch(batch, commit, match[1].decode(), experiments)
+                        for marker in markers:
+                            marker.unlink()
                     print(match[0].decode(), flush=True)
                     accepted = True
             status = job.wait()
             # Newly published output also rules out a definite rejection.
             restore = (not announced and 0 < status < 128 and
                        not any(os.path.lexists(d / name) for d in records for name in record_names))
-    return status if accepted and status in (0, 1) else 2
+    return status if not array or (accepted and status in (0, 1)) else 2
 
 
 def read_record(path):
@@ -480,6 +495,8 @@ def main():
             return receive(*sys.argv[2:])
         if sys.argv[1:2] == ["submit"]:
             return submit(*sys.argv[2:])
+        if sys.argv[1:2] == ["compare"]:
+            return submit_one(*sys.argv[2:])
         if sys.argv[1:2] == ["summary"]:
             summary(*sys.argv[2:])
             return 0
