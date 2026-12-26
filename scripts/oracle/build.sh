@@ -71,7 +71,9 @@ check_hybrid() {
 # SINGLE_DISK_IO would put a second collective in OPEN_COPY_DATA_FILE.
 mnc_rules() {
   cat > "$1.mk" <<'MAKE' || return 1
-mnc_readparms.f mnc_readparms.for: DEFINES += -include '$(basename $(MAKEFILES)).inc'
+# The optfile replaces INCLUDES. The external .inc needs the build directory
+# to find the experiment headers even when cpp reads the source from stdin.
+mnc_readparms.f mnc_readparms.for: DEFINES += -I. -include '$(basename $(MAKEFILES)).inc'
 MAKE
   cat > "$1.inc" <<'FORTRAN'
 #include "MNC_OPTIONS.h"

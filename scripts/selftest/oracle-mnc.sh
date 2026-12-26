@@ -24,6 +24,8 @@ case "$fault" in
   no-source) exit 0 ;;
 esac
 cp "${JOB_MNC_TEST%/*}"/*.[Fh] .
+mkdir mpi
+if [ "$fault" != missing-mpif ]; then cp "${JOB_MNC_TEST%/*}/mpi/mpif.h" mpi/; fi
 if [ "$fault" = single-disk ]; then echo '#define SINGLE_DISK_IO' >> MNC_OPTIONS.h; fi
 if [ "$fault" = no-mpi ]; then echo '#undef ALLOW_USE_MPI' >> MNC_OPTIONS.h; fi
 if [ "$fault" = missing ]; then exit 0; fi
@@ -41,9 +43,12 @@ SH
 chmod +x "$mnc_fixture/build"
 cat > "$mnc_fixture/rules" <<'MAKE'
 DEFINES = -DALLOW_USE_MPI
+# Match genmake2's stdin pipeline and the optfile's external include paths.
+# Supplying -I. here would hide missing includes from the out-of-tree .inc.
+INCLUDES = -Impi
 all: mnc_readparms.$(suffix) model.$(suffix)
 %.$(suffix): %.F
-	cpp -traditional -P $(DEFINES) -I. < $< > $@
+	cat $< | cpp -traditional -P $(DEFINES) $(INCLUDES) | cat > $@
 MAKE
 touch "$mnc_fixture"/{SIZE,MNC_OPTIONS,MNC_COMMON,MNC_PARAMS,PARAMS}.h
 cat > "$mnc_fixture/EEPARAMS.h" <<'F'
@@ -54,9 +59,15 @@ cat > "$mnc_fixture/EEPARAMS.h" <<'F'
      & mnc_outdir_num,mnc_outdir_date,mnc_out_path,action
 C$OMP THREADPRIVATE(/ranks/)
 F
+mkdir "$mnc_fixture/mpi" || exit 1
+cat > "$mnc_fixture/mpi/mpif.h" <<'F'
+      INTEGER MPI_SUCCESS
+      PARAMETER (MPI_SUCCESS=0)
+F
 cat > "$mnc_fixture/EESUPPORT.h" <<'F'
-      INTEGER MPI_COMM_MODEL, MPI_SUCCESS
-      PARAMETER (MPI_COMM_MODEL=77,MPI_SUCCESS=0)
+#include "mpif.h"
+      INTEGER MPI_COMM_MODEL
+      PARAMETER (MPI_COMM_MODEL=77)
 F
 cat > "$mnc_fixture/model.F" <<'F'
       PROGRAM DIRECTORY_TEST
@@ -152,6 +163,8 @@ tiles_0006 3'
 expect_job "MNC reversed arrival" 0 PASS "files=32" "ref cand" "" mnc_job "" cand late "$job_pin" "$job_same"
 expect_accept "MNC first free directory by rank" test "$(mnc_owners "$job_pin")" = "$mnc_expected"
 expect_accept "MNC order in MPI fingerprint" grep -Fxq 'MNC directories: rank order' "$job_dir/cache/$job_pin"/*/fingerprint
+expect_job "MNC forced include resolves local and MPI headers" 0 PASS "files=32" cand "is cached" \
+  mnc_job alternate cand on "$job_pin" "$job_same"
 expect_job "MNC hybrid cached" 0 PASS "build=hybrid files=32" cand "is cached" \
   mnc_job alternate cand date "$job_pin" "$hybrid_cpp"
 expect_job "MNC original paths required" 1 FAIL "differs from pin" cand "tiles_0002/owner  file missing" \
@@ -171,11 +184,11 @@ done
 fresh_job mnc-single
 expect_job "MNC not injected for single" 0 PASS "files=4" "ref cand" "" mnc_job other-mode cand off "$job_pin" "$job_same" single
 expect_exact "MNC single fingerprint unchanged" 1 "" grep -F 'MNC directories:' "$job_dir/cache/$job_pin"/*/fingerprint
-for bad in bare missing link lost no-config config-dir empty-config linked-config no-source \
+for bad in bare missing link lost no-config config-dir empty-config linked-config no-source missing-mpif \
     single-disk no-mpi barrier-error creation-error date-error; do
   fresh_job "mnc-$bad"
   cause="cannot verify MNC"
-  if [ "$bad" = single-disk ] || [ "$bad" = no-mpi ]; then cause="build failed"; fi
+  if [ "$bad" = missing-mpif ]; then cause="build failed"; fi
   if [[ $bad = *-error ]]; then cause="exit 13"; fi
   mnc_action=on
   if [[ $bad = *-error ]]; then mnc_action=$bad; fi
