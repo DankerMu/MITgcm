@@ -13,7 +13,9 @@ case "$fault" in
   no-units) rm PACKAGES_CONFIG.h; cd ..; rmdir "$1"; exit 0 ;;
   linked-units) rm PACKAGES_CONFIG.h; cd ..; rmdir "$1"; ln -s code "$1"; exit 0 ;;
   bare) unset MAKEFILES ;;
-  other-mode) test -z "${MAKEFILES:-}"; touch mnc_readparms.F; exit 0 ;;
+  other-mode)
+    if [ -n "${MAKEFILES:-}" ] && grep -q 'mnc_readparms\.' "$MAKEFILES"; then exit 1; fi
+    touch mnc_readparms.F; exit 0 ;;
 esac
 echo '#define ALLOW_MNC' > PACKAGES_CONFIG.h
 case "$fault" in

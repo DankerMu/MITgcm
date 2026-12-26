@@ -138,6 +138,7 @@ fingerprint() {
   echo "NetCDF Fortran: $nc_version $nc_key"
   echo "prepare_run: check exit status" # an older cache could follow failed preparation
   echo "run mode: $RUNMODE"
+  case "$RUNMODE" in single|mpi) echo "NetCDF statistics: unselected regions undefined" ;; esac
   if [ -n "$mpi_nsx" ]; then echo "MPI layout: nSx=$mpi_nsx"; fi
   if [ "$RUNMODE" = mpi ] || [ "$RUNMODE" = coupled ]; then
     echo "project Open MPI: $mpi_key"
@@ -347,7 +348,7 @@ check_packages() {
 output_rules() (
   set -C # An earlier prepare_run must not redirect a later build through a link.
   [[ $1 != *[[:space:]]* ]] || return 1 # MAKEFILES is a whitespace-delimited list.
-  if [ "$RUNMODE" = mpi ]; then mnc_rules "$1"; return; fi
+  if [ "$RUNMODE" != mth ]; then mnc_rules "$1"; return; fi
   # Both LSR solvers decide convergence from global maxima (flex uses global
   # residuals or zero). Only their two collective calls can use a barrier.
   cat > "$1.mk" <<'MAKE' || return 1
@@ -392,14 +393,15 @@ check_lsr() {
 # build_component ROLE BUILD — check each generator log before make depend.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_component() {
-  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" driver="" units=$2 order=LSR
+  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" driver="" units=$2 order=MNC
   select_driver "$1" "$build" || return 1
   if [ "$RUNMODE" = mpi ]; then
-    order=MNC
     mpi_mods "$1" || { build_problem="cannot prepare MPI layout"; return 1; }
     mods="-mods=../mpi-mods ../code" flags="-mpi $flags"
+  elif [ "$RUNMODE" = mth ]; then
+    order=LSR flags="-omp $flags"
   fi
-  if [ "$RUNMODE" = mth ] || [ "$RUNMODE" = mpi ]; then
+  if [ "$RUNMODE" != coupled ]; then
     local -x MAKEFILES="$1.mk"
     output_rules "$1" || { build_problem="cannot prepare $order rules"; return 1; }
   fi
@@ -413,8 +415,6 @@ build_component() {
     if [ "$RUNMODE" = coupled ]; then
       mods="" # genmake_local supplies MODS and the coupler clears STANDARDDIRS.
       flags="-mpi $flags"
-    elif [ "$RUNMODE" = mth ]; then
-      flags="-omp $flags"
     fi
     set -- ${mods:+"$mods"} "-of=../../../tools/build_options/$OPTFILE" $flags
     if [ -n "$driver" ]; then exec "$driver" "$@"; fi

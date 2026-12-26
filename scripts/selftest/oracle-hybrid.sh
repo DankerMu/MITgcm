@@ -38,7 +38,11 @@ case " $* " in
     if [ "${HYBRID_FAULT-}" = linked-units ]; then ln -s code "$PWD.hybrid"; exit 0; fi
     mkdir "$PWD.hybrid"
     if [ "${HYBRID_FAULT-}" = unordered ]; then touch "$PWD.hybrid/lsr.F"; fi ;;
+  *)
+    mkdir "$PWD.hybrid"
+    echo '#undef ALLOW_MNC' > "$PWD.hybrid/PACKAGES_CONFIG.h" ;;
 esac
+if [ -n "${JOB_REGION_TEST:-}" ]; then "$JOB_REGION_TEST" "$PWD.hybrid"; fi
 RECIPE
 cat > "$job_tools/nm" <<'NM'
 #!/bin/sh

@@ -26,6 +26,9 @@ def write_file(path, change=""):
         ds.createDimension("t", None if change != "unlimited" else 2)
         ds.createDimension("x", 3 if change == "length" else 2)
         ds.createDimension("empty", None)
+        ds.createDimension("region", 2)
+        avg = ds.createVariable("ETAN_ave", "f8", ("region",))
+        avg[:] = [1.0 if change == "selected" else 0.0, 0.0 if change == "unselected" else 123456.7]
         if change == "extra dimension":
             ds.createDimension("y", 2)
         ds.createVariable("blank", "i4", ("empty",))
@@ -128,7 +131,8 @@ def verify(root):
         write_file(cand, key)
         check(key or "NetCDF alone", 0)
     check("reader missing", 2, "netCDF4", isolated=True)
-    for change, field in (("units", "attribute units"), ("missing units", "attribute units"),
+    for change, field in (("selected", "variable /ETAN_ave"), ("unselected", "variable /ETAN_ave"),
+                          ("units", "attribute units"), ("missing units", "attribute units"),
                           ("added", "attribute extra"), ("levels", "attribute levels"),
                           ("raw", "attribute raw"), ("attr type", "attribute levels"),
                           ("scalar", "variable /count"), ("extra dimension", "dimension /y"),

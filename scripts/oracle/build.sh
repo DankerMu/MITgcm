@@ -111,13 +111,55 @@ PY
   done
 )
 
-# MNC's first-free mkdir must run in rank order. Every rank enters
-# MNC_READPARMS, including ranks which do not request a directory.
-# SINGLE_DISK_IO would put a second collective in OPEN_COPY_DATA_FILE.
+# DIAGSTATS_OUTPUT computes only the selected regions. Supply a private
+# output buffer to the original writer, which serializes every region.
 mnc_rules() {
   cat > "$1.mk" <<'MAKE' || return 1
-# The optfile replaces INCLUDES. The external .inc needs the build directory
+# The optfile replaces INCLUDES. External includes need the build directory
 # to find the experiment headers even when cpp reads the source from stdin.
+diagstats_mnc_out.f diagstats_mnc_out.for: DEFINES += -I. -include '$(basename $(MAKEFILES)).stats'
+MAKE
+  cat > "$1.stats" <<'FORTRAN' || return 1
+#include "DIAG_OPTIONS.h"
+#ifdef ALLOW_MNC
+      SUBROUTINE DIAGSTATS_MNC_OUT(
+     & statGlob,nLev,ndId,mId,listId,myTime,myIter,myThid)
+      IMPLICIT NONE
+#include "SIZE.h"
+#include "EEPARAMS.h"
+#include "PARAMS.h"
+#include "DIAGNOSTICS_SIZE.h"
+#include "DIAGNOSTICS.h"
+      INTEGER nLev,ndId,mId,listId,myIter,myThid,j
+      _RL myTime,undef
+      _RL statGlob(0:nStats,0:nLev,0:nRegions)
+      _RL forOutput(0:nStats,0:nLev,0:nRegions)
+#ifdef ALLOW_FIZHI
+      _RL getcon
+      EXTERNAL getcon
+#endif
+      undef = UNSET_RL
+#ifdef ALLOW_FIZHI
+      IF (useFIZHI) undef = getcon('UNDEF')
+#endif
+      DO j=0,nRegions
+       IF (diagSt_region(j,listId).GT.0) THEN
+        forOutput(:,:,j) = statGlob(:,:,j)
+       ELSE
+        forOutput(:,:,j) = undef
+       ENDIF
+      ENDDO
+      CALL MNC_WRITE_STATS(
+     & forOutput,nLev,ndId,mId,listId,myTime,myIter,myThid)
+      END
+#define DIAGSTATS_MNC_OUT MNC_WRITE_STATS
+#endif
+FORTRAN
+  [ "$RUNMODE" = mpi ] || return 0
+  # MNC's first-free mkdir must run in rank order. Every rank enters
+  # MNC_READPARMS, including ranks which do not request a directory.
+  # SINGLE_DISK_IO would put a second collective in OPEN_COPY_DATA_FILE.
+  cat >> "$1.mk" <<'MAKE' || return 1
 mnc_readparms.f mnc_readparms.for: DEFINES += -I. -include '$(basename $(MAKEFILES)).inc'
 MAKE
   cat > "$1.inc" <<'FORTRAN'
@@ -159,28 +201,39 @@ C         mnccdir returns a name even when mkdir failed.
 FORTRAN
 }
 
-check_mnc() {
-  local src="$1/mnc_readparms" config="$1/PACKAGES_CONFIG.h"
-  [ -f "$config" ] && [ ! -L "$config" ] && [ -s "$config" ] || return 1
-  if [ ! -f "$src.F" ]; then
-    awk '$1=="#define" && $2=="ALLOW_MNC" { exit 1 }' "$config"
-    return
-  fi
+# MAKEFILES may be silently ignored. Check each active preprocessed unit
+# in the actual build directory, including the hybrid recipe's sibling.
+check_mnc_unit() {
+  local src="$1/$2"
   if [ -f "$src.for" ]; then src="$src.for"; else src="$src.f"; fi
-  [ -f "$src" ] && [ ! -L "$src" ] && awk '
+  [ -f "$src" ] && [ ! -L "$src" ] && awk -v name="$2" -v target="$3" '
     { gsub(/[[:space:]]/, ""); $0=tolower($0) }
-    /^subroutinemnc_readparms\(/ { entry++ }
-    /^subroutinemnc_local_readparms\(/ { body++ }
-    /^callmnc_local_readparms\(/ { call++ }
+    index($0,"subroutine" name "(")==1 { entry++ }
+    index($0,"subroutine" target "(")==1 { body++ }
+    index($0,"call" target "(")==1 { call++ }
     /^callmpi_barrier\(mpi_comm_model,/ { barrier++ }
-    END { exit !(entry==1 && body==1 && call==1 && barrier==1) }
+    END { exit !(entry==1 && body==1 && call==1 && (name!="mnc_readparms" || barrier==1)) }
   ' "$src"
+}
+
+check_mnc() {
+  local config="$1/PACKAGES_CONFIG.h" active
+  [ -f "$config" ] && [ ! -L "$config" ] && [ -s "$config" ] || return 1
+  active=$(awk '$1=="#define" { enabled[$2]=1 }
+    END { print (!enabled["ALLOW_MNC"] ? "off" : (enabled["ALLOW_DIAGNOSTICS"] ? "stats" : "mnc")) }' "$config") || return 1
+  if [ "$active" = stats ]; then
+    check_mnc_unit "$1" diagstats_mnc_out mnc_write_stats || return 1
+  fi
+  if [ "$RUNMODE" = mpi ]; then
+    if [ ! -f "$1/mnc_readparms.F" ]; then [ "$active" = off ]; return; fi
+    check_mnc_unit "$1" mnc_readparms mnc_local_readparms
+  fi
 }
 
 check_output_rules() {
   local check label
   case "$RUNMODE" in
-    mpi) check=check_mnc label="MNC directory order" ;;
+    single|mpi) check=check_mnc label="MNC output rules" ;;
     mth) check=check_lsr label="collective LSR messages" ;;
     *) return 0 ;;
   esac
