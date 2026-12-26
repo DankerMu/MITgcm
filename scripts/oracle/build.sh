@@ -65,3 +65,80 @@ check_hybrid() {
   if [ "$packages" -ne 2 ]; then tail -n 15 "$log" 2>/dev/null | sed 's/^/  /' >&2; fi
   return 1
 }
+
+# MNC's first-free mkdir must run in rank order. Every rank enters
+# MNC_READPARMS, including ranks which do not request a directory.
+# SINGLE_DISK_IO would put a second collective in OPEN_COPY_DATA_FILE.
+mnc_rules() {
+  cat > "$1.mk" <<'MAKE' || return 1
+mnc_readparms.f mnc_readparms.for: DEFINES += -include '$(basename $(MAKEFILES)).inc'
+MAKE
+  cat > "$1.inc" <<'FORTRAN'
+#include "MNC_OPTIONS.h"
+#if defined(SINGLE_DISK_IO) || !defined(ALLOW_USE_MPI)
+#error Ordered MNC requires MPI with independent parameter reads
+#else
+      SUBROUTINE MNC_READPARMS(myThid)
+      IMPLICIT NONE
+#include "SIZE.h"
+#include "EEPARAMS.h"
+#include "EESUPPORT.h"
+#include "MNC_COMMON.h"
+#include "PARAMS.h"
+#include "MNC_PARAMS.h"
+      INTEGER myThid, turn, mpiRC
+      LOGICAL created
+      DO turn = 0, numberOfProcs-1
+       IF (myProcId.EQ.turn) THEN
+        CALL MNC_LOCAL_READPARMS(myThid)
+        IF (useMNC) THEN
+         IF (mnc_use_outdir.AND.
+     &       (mnc_outdir_num.OR.mnc_outdir_date)) THEN
+C         mnccdir returns a name even when mkdir failed.
+          INQUIRE(FILE=mnc_out_path,EXIST=created)
+          IF (.NOT.created) GOTO 900
+         ENDIF
+        ENDIF
+       ENDIF
+       CALL MPI_BARRIER(MPI_COMM_MODEL,mpiRC)
+       IF (mpiRC.NE.MPI_SUCCESS) GOTO 900
+      ENDDO
+      RETURN
+  900 CALL MPI_ABORT(MPI_COMM_MODEL,1,mpiRC)
+      STOP 1
+      END
+#define MNC_READPARMS MNC_LOCAL_READPARMS
+#endif
+FORTRAN
+}
+
+check_mnc() {
+  local src="$1/mnc_readparms" config="$1/PACKAGES_CONFIG.h"
+  [ -f "$config" ] && [ ! -L "$config" ] && [ -s "$config" ] || return 1
+  if [ ! -f "$src.F" ]; then
+    awk '$1=="#define" && $2=="ALLOW_MNC" { exit 1 }' "$config"
+    return
+  fi
+  if [ -f "$src.for" ]; then src="$src.for"; else src="$src.f"; fi
+  [ -f "$src" ] && [ ! -L "$src" ] && awk '
+    { gsub(/[[:space:]]/, ""); $0=tolower($0) }
+    /^subroutinemnc_readparms\(/ { entry++ }
+    /^subroutinemnc_local_readparms\(/ { body++ }
+    /^callmnc_local_readparms\(/ { call++ }
+    /^callmpi_barrier\(mpi_comm_model,/ { barrier++ }
+    END { exit !(entry==1 && body==1 && call==1 && barrier==1) }
+  ' "$src"
+}
+
+check_output_rules() {
+  local check label
+  case "$RUNMODE" in
+    mpi) check=check_mnc label="MNC directory order" ;;
+    mth) check=check_lsr label="collective LSR messages" ;;
+    *) return 0 ;;
+  esac
+  [ -d "$1" ] && [ ! -L "$1" ] && "$check" "$1" && return 0
+  # shellcheck disable=SC2034  # build_once publishes this failure for the entire group.
+  build_problem="cannot verify $label"
+  return 1
+}

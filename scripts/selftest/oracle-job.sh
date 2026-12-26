@@ -62,7 +62,10 @@ case "${0##*/} ${1:-}" in
       echo "stub make: broken.F does not compile"
       exit 2
     fi
-    if [ -n "${JOB_LSR_UNITS:-}" ]; then
+    if [ -f mpi-build ]; then echo '#undef ALLOW_MNC' > PACKAGES_CONFIG.h; fi
+    if [ -n "${JOB_MNC_TEST:-}" ]; then
+      "$JOB_MNC_TEST" "$PWD" || exit 2
+    elif [ -n "${JOB_LSR_UNITS:-}" ]; then
       # Supply one preprocessed unit at a time for the job's post-build checks.
       cp "$JOB_LSR_UNITS"/* . || exit 2
       [ -z "${MAKEFILES:-}" ] || echo "$role" >> "$JOB_BUILDS.rules"
@@ -114,6 +117,11 @@ if [ "${JOB_INPUT:-}" = mpi ]; then
       if [ ! -f reordered ]; then echo "warning D" >&2; fi ;;
   esac
   [ "$JOB_RANK" = 0 ] || exit 0
+  if [ -x ../build/directory-test ]; then
+    # MPI ranks are OpenMP workers in this standalone test. Bound broken barriers.
+    env -u OMP_THREAD_LIMIT OMP_DYNAMIC=FALSE uv run --offline --no-project -- python -c \
+      'import subprocess; subprocess.run(["../build/directory-test"], timeout=15, check=True)' || exit 23
+  fi
   exec > STDOUT.0000 2> STDERR.0000
 fi
 echo "ran in ${PWD##*/}" # checkout paths differ between jobs
