@@ -253,8 +253,10 @@ finish() {
   if [ "${1:-}" = 2 ] && [ "$status" != ERROR ]; then
     die "NetCDF Fortran preparation error record unavailable"
   fi
-  if [[ $data = *$'\nexperiment='* ]]; then
-    python3 "$ROOT/scripts/oracle/sweep.py" record "$exp" "$input" "$runmode" "$sha" <<< "$data" 2>/dev/null ||
+  # Old free-form details have neither case fields nor an origin line.
+  local fields='(^|[[:space:]])(experiment|input|runmode|candidate|pin|build|files)='
+  if [[ $data =~ $fields || $data = *$'\n'*$'\n'* ]]; then
+    python3 "$ROOT/scripts/oracle/sweep.py" record "$exp" "$input" "$runmode" "$sha" "$mode" <<< "$data" 2>/dev/null ||
       die "invalid verdict for $display"
   fi
   [ -n "$detail" ] || status=""

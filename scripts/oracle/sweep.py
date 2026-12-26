@@ -304,38 +304,29 @@ def verdict_job(status, detail, metadata, commit, exp, receipts):
     return job
 
 
-def case_identity(case, commit, pin):
-    exp, name, mode = case
-    return f"experiment={exp} input={name} runmode={mode} candidate={commit} pin={pin}"
-
-
-def checked_verdict(payload, case, commit, pin, receipts):
-    exp = case[0]
-    identity = case_identity(case, commit, pin)
-    status, detail, *metadata, end = payload.decode().split("\n")
-    job = verdict_job(status, detail, metadata, commit, exp, receipts)
-    header, _, reason = detail.partition(" — ")
-    # Historical verdicts have no build field. Never infer one on readback.
-    fields = re.fullmatch(re.escape(identity) + r"(?: build=(?:pure|hybrid))? files=([0-9]+|unknown)", header)
-    if not end and fields and reason.strip() and reason.isprintable():
-        count = fields[1]
-        if status in ("FAIL", "ERROR"):
-            return status, detail, job
-        # A PASS requires the comparator's complete conclusion, including the same count.
-        start = f"{exp}: candidate {commit} reproduces pin {pin} — compare: "
-        if (status == "PASS" and re.fullmatch(r"[1-9][0-9]*", count) and
-                re.fullmatch(re.escape(start) + rf"[1-9][0-9]* monitor lines and {count} files identical\.", reason)):
-            return status, detail, job
-    raise ValueError("invalid verdict")
-
-
-def verdict(root, case, commit, pin, receipts, timed_out):
+def verdict(root, case, commit, pin, receipts, timed_out, *, packet=None, reread=False):
     """Validate the record against the requested case, never a readiness file."""
-    exp = case[0]
-    identity = case_identity(case, commit, pin)
+    exp, name, mode = case
+    identity = f"experiment={exp} input={name} runmode={mode} candidate={commit} pin={pin}"
     try:
-        path = case_directory(root, case, commit) / "verdict"
-        return checked_verdict(read_record(path), case, commit, pin, receipts)
+        if packet is None:
+            path = case_directory(root, case, commit) / "verdict"
+            packet = read_record(path)
+        status, detail, *metadata, end = packet.decode().split("\n")
+        job = verdict_job(status, detail, metadata, commit, exp, receipts)
+        header, _, reason = detail.partition(" — ")
+        fields = re.fullmatch(re.escape(identity) + r"(?: build=(pure|hybrid))? files=([0-9]+|unknown)", header)
+        if not end and fields and reason.strip() and reason.isprintable():
+            build, count = fields.groups()
+            if status in ("FAIL", "ERROR"):
+                return status, detail, job
+            # A PASS requires the comparator's complete conclusion, including the same count.
+            start = f"{exp}: candidate {commit} reproduces pin {pin} — compare: "
+            # Only single-case history predating both build and origin can use #8's proof.
+            qualifier = "(?:state )?" if reread and not build and not metadata else ""
+            if (status == "PASS" and re.fullmatch(r"[1-9][0-9]*", count) and
+                    re.fullmatch(re.escape(start) + rf"[1-9][0-9]* monitor lines and {count} {qualifier}files identical\.", reason)):
+                return status, detail, job
     except FileNotFoundError:
         if timed_out and os.path.lexists(path.with_name("compare-attempt")):
             timed_out = False
@@ -343,6 +334,8 @@ def verdict(root, case, commit, pin, receipts, timed_out):
         return "ERROR", f"{identity} files=0 — {reason}", receipts[exp][1] if timed_out else "unknown"
     except (OSError, ValueError, RuntimeError):
         pass  # A broken file or a symlink loop invalidates just this case.
+    if root is None:
+        raise ValueError("invalid verdict")
     return "ERROR", f"{identity} files=0 — invalid verdict", "unknown"
 
 
@@ -504,11 +497,12 @@ def receive(request):
 def main():
     try:
         if sys.argv[1:2] == ["record"]:
-            exp, name, mode, commit = sys.argv[2:]
+            exp, name, mode, commit, action = sys.argv[2:]
             data = sys.stdin.buffer.read()
             # A single-case read can outlive its pin and has no array receipt.
             pin, = re.findall(rb" pin=([0-9a-f]{40}) ", data.partition(" — ".encode())[0])
-            checked_verdict(data, Case(exp, name, mode), commit, pin.decode(), {exp: None})
+            verdict(None, Case(exp, name, mode), commit, pin.decode(), {exp: None}, False,
+                    packet=data, reread=action == "result")
             return 0
         if sys.argv[1:2] == ["receive"]:
             return receive(*sys.argv[2:])

@@ -332,7 +332,34 @@ for corruption in 's/build=hybrid/build=other/' 's/files=4/files=3/' 's/input=in
   sed "$corruption" "$tmp/hybrid-verdict" > "$hybrid_record"
   expect_item "damaged hybrid $corruption" 2 "invalid verdict" make -s compare-result EXP=exp2 REV="$hybrid_other"
 done
+modern=${hybrid_pass#=oracle: PASS — }
+state=${modern/ files identical/ state files identical}
+for proof in historical count wrong-input build provenance damaged damaged-origin short-origin; do
+  detail=${state/ build=hybrid/}
+  case "$proof" in
+    count) detail=${detail/files=4/files=3} ;;
+    wrong-input) detail=${detail/input=input/input=Wrong} ;;
+    build) detail=$state ;;
+    damaged*) detail=${modern#e} ;;
+    short-origin) detail=unstructured ;;
+  esac
+  printf 'PASS\n%s\n' "$detail" > "$hybrid_record"
+  if [ "$proof" = provenance ] || [[ $proof = *-origin ]]; then
+    printf 'PASS\n%s\ncompare 810\n' "$detail" | shasum -a 256 | awk '{print $1, "compare 810"}' >> "$hybrid_record"
+  fi
+  if [ "$proof" = historical ]; then
+    expect_item "state file proof" 0 "=oracle: PASS — $detail" make -s compare-result EXP=exp2 REV="$hybrid_other"
+    expect_exact "no state proof on submission" 2 "invalid verdict" uv run --offline --no-project -- python \
+      scripts/oracle/sweep.py record exp2 input single "$hybrid_other" compare < "$hybrid_record"
+  else
+    expect_item "reject $proof" 2 "invalid verdict" make -s compare-result EXP=exp2 REV="$hybrid_other"
+  fi
+  expect_item "sweep rejects $proof" 2 "invalid verdict" make -s sweep-result EXPS=exp2 REV="$hybrid_other"
+done
 mv "$tmp/hybrid-verdict" "$hybrid_record"
+expect_item "hybrid generator tail" 1 "generator on <cluster-host>
+recipe failed" HYBRID_FAULT=failed bash "$hpc" compare exp2 "$hybrid_other"
+expect_accept "hybrid log is bounded" test "${out#*outside-tail}" = "$out"
 for key in recipe entry_symbol; do
   cp "$tmp/hybrid-settings" constraints.yaml
   rewrite_constraint "^      $key: .*$" ""

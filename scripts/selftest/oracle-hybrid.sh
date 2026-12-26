@@ -12,6 +12,7 @@ case "${HYBRID_FAULT-}" in
   no-log) ;;
   empty) : > genmake.out ;;
   linked-log) ln -s "$JOB_MODEL" genmake.out ;;
+  failed) { echo outside-tail; printf 'probe %s\n' {1..16}; echo 'generator on login7'; } > genmake.out ;;
   disabled*) echo 'Due to this failure, the "profiles" package is now DISABLED.' > genmake.out ;;
   *) echo configured > genmake.out ;;
 esac
@@ -132,6 +133,8 @@ HYBRID_FAULT=weak expect_job "hybrid weak definition" 0 PASS "build=hybrid" cand
 hybrid_failure() {
   local -x HYBRID_FAULT=$1 JOB_HYBRID_TRACE="$job_root/unexpected-run"
   expect_job "hybrid $1 ${3:-}" 1 FAIL "$2" "${4-cand}" "build=hybrid files=0
+!PROGRAM MAIN: Execution ended Normally
+!tail:
 !compare:" run_job compare "$(job_git rev-parse "${3:-src-driver.cpp}")"
 }
 for fault in other link inert directory; do hybrid_failure "$fault" "missing hybrid recipe" "hybrid-$fault" ""; done
