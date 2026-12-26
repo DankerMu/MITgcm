@@ -140,6 +140,7 @@ fingerprint() {
     echo "MPI version: $mpi_version"
     echo "MPI wrappers: project settings" # earlier builds could inherit site compiler and link flags
     echo "MPI streams: per rank" # cached merged streams cannot be split after the fact
+    if [ "$RUNMODE" = mpi ]; then echo "MNC directories: rank order"; fi
   elif [ "$RUNMODE" = mth ]; then
     echo "OMP_STACKSIZE=$mth_stack"
     echo "LSR messages: thread order" # Old references captured concurrent writes in arrival order.
@@ -337,13 +338,14 @@ check_packages() {
   fi
 }
 
-# Both LSR solvers decide convergence from global maxima (flex uses global
-# residuals or zero). Only their two collective calls can use a barrier.
-# genmake2 uses DEFINES in the .F -> .f (or .for) recipe. Give each unit
-# its own entry and keep PRINT_MESSAGE itself and all other callers intact.
-lsr_rules() (
+# genmake2 uses DEFINES in the .F -> .f (or .for) recipe. Restrict each
+# rule to its own compilation units, including in the hybrid build.
+output_rules() (
   set -C # An earlier prepare_run must not redirect a later build through a link.
   [[ $1 != *[[:space:]]* ]] || return 1 # MAKEFILES is a whitespace-delimited list.
+  if [ "$RUNMODE" = mpi ]; then mnc_rules "$1"; return; fi
+  # Both LSR solvers decide convergence from global maxima (flex uses global
+  # residuals or zero). Only their two collective calls can use a barrier.
   cat > "$1.mk" <<'MAKE' || return 1
 seaice_lsr.f seaice_lsr.for lsr.f lsr.for: DEFINES += -DLSR_EMIT=mth_$(basename $@) -include '$(basename $(MAKEFILES)).inc'
 MAKE
@@ -386,11 +388,12 @@ check_lsr() {
 # build_component ROLE BUILD — check each generator log before make depend.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_component() {
-  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name driver="" units=$2
+  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name driver="" units=$2 order=LSR
+  if [ "$RUNMODE" = mpi ]; then order=MNC; fi
   select_driver "$1" "$build" || return 1
-  if [ "$RUNMODE" = mth ]; then
+  if [ "$RUNMODE" = mth ] || [ "$RUNMODE" = mpi ]; then
     local -x MAKEFILES="$1.mk"
-    lsr_rules "$1" || { build_problem="cannot prepare LSR rules"; return 1; }
+    output_rules "$1" || { build_problem="cannot prepare $order rules"; return 1; }
   fi
   if [ "$RUNMODE" = coupled ] && { [ ! -f "$build/genmake_local" ] || [ ! -s "$build/genmake_local" ] ||
       [ ! -r "$build/genmake_local" ]; }; then
@@ -437,10 +440,7 @@ build_component() {
     fi
     return 1
   fi
-  if [ "$RUNMODE" = mth ] && { [ ! -d "$units" ] || [ -L "$units" ] || ! check_lsr "$units"; }; then
-    build_problem="cannot verify collective LSR messages"
-    return 1
-  fi
+  check_output_rules "$units" || return 1
   if nm --defined-only "$build/mitgcmuv" 2>/dev/null | awk '
     $NF == "mnc_init_" { mnc = 1 }
     $NF == "nf_create_" { netcdf = 1 }

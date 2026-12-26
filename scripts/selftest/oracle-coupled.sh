@@ -98,6 +98,7 @@ expect_job "coupled, no coupler end marker" 0 PASS "runmode=coupled" "ref ref re
 expect_accept "coupled single launch per side" test "$(cat "$JOB_LAUNCHES")" = $'coupled\ncoupled'
 cpl_cache=$(echo "$job_dir/cache/$cpl_pin"/*/"$cpl/input/coupled")
 expect_accept "coupled MPI fingerprint" grep -Fq 'project Open MPI:' "$cpl_cache/../../../fingerprint"
+expect_exact "coupled leaves MNC directory allocation alone" 1 "" grep -F 'MNC directories:' "$cpl_cache/../../../fingerprint"
 expect_accept "coupled launcher stdout" grep -Fxq launcher "$cpl_cache/output.txt"
 expect_accept "coupled launcher stderr" grep -Fxq diagnostic "$cpl_cache/stderr.txt"
 expect_accept "coupled worker capture" grep -Fxq 'warning ocn' "$cpl_cache/mpi-streams/1/stderr.txt"

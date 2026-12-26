@@ -25,7 +25,13 @@ case "${HYBRID_FAULT-}" in
 esac
 if [ "${HYBRID_FAULT-}" = nonexec ]; then chmod -x mitgcmuv; fi
 case " $* " in
-  *' -mpi '*) touch mpi-build ;;
+  *' -mpi '*)
+    touch mpi-build
+    if [ "${PWD##*/}" = build ]; then
+      mkdir "$PWD.hybrid"
+      echo '#undef ALLOW_MNC' > "$PWD.hybrid/PACKAGES_CONFIG.h"
+      if [ -n "${JOB_MNC_TEST:-}" ]; then "$JOB_MNC_TEST" "$PWD.hybrid"; fi
+    fi ;;
   *' -omp '*)
     test -f "$MAKEFILES" && test -f "${MAKEFILES%.mk}.inc" || exit 4
     if [ "${HYBRID_FAULT-}" = no-units ]; then exit 0; fi
