@@ -62,19 +62,20 @@ case "${0##*/} ${1:-}" in
       echo "stub make: broken.F does not compile"
       exit 2
     fi
-    if [ -f mpi-build ]; then echo '#undef ALLOW_MNC' > PACKAGES_CONFIG.h; fi
+    echo '#undef ALLOW_MNC' > PACKAGES_CONFIG.h
     if [ -n "${JOB_MNC_TEST:-}" ]; then
       "$JOB_MNC_TEST" "$PWD" || exit 2
     elif [ -n "${JOB_LSR_UNITS:-}" ]; then
       # Supply one preprocessed unit at a time for the job's post-build checks.
       cp "$JOB_LSR_UNITS"/* . || exit 2
-      [ -z "${MAKEFILES:-}" ] || echo "$role" >> "$JOB_BUILDS.rules"
+      if [ -n "${MAKEFILES:-}" ] && grep -q 'seaice_lsr\.' "$MAKEFILES"; then echo "$role" >> "$JOB_BUILDS.rules"; fi
     elif [ -f ../code/lsr.mk ]; then
       [ ! -f ../code/omit-rules ] || unset MAKEFILES
       for src in ../code/*.F; do ln -s "$src" . || exit 2; done
       # Drop the fake make and compiler for the standalone OpenMP print fixture.
       PATH=${PATH#*:} make -f ../code/lsr.mk "$@" || exit 2
     fi
+    if [ -n "${JOB_REGION_TEST:-}" ]; then "$JOB_REGION_TEST" "$PWD" || exit 2; fi
     ln -s "$JOB_MODEL" mitgcmuv
     ;;
   *)
@@ -124,6 +125,7 @@ if [ "${JOB_INPUT:-}" = mpi ]; then
   fi
   exec > STDOUT.0000 2> STDERR.0000
 fi
+if [ -x ../build/region-test ]; then ../build/region-test || exit 24; fi
 echo "ran in ${PWD##*/}" # checkout paths differ between jobs
 if [ -f ../code/inspect-inputs ]; then
   [ ! -L '*' ] || exit 21

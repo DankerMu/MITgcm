@@ -211,4 +211,5 @@ task_kind=hybrid task_expect "hybrid per mode" 0 "$hybrid_task" "$hybrid_task" "
 HYBRID_FAULT=failed task_kind=hybrid task_expect "hybrid failure reused" 1 "$hybrid_task" "$hybrid_task" "FAIL FAIL FAIL" "cand cand"
 expect_accept "task: hybrid error preserved" grep -Fq 'recipe failed' "$task_jobs/exp1/1/single/$hybrid_task/verdict"
 . "$repo_root/scripts/selftest/oracle-mnc.sh" || exit 1
+. "$repo_root/scripts/selftest/oracle-regions.sh" || exit 1
 . "$repo_root/scripts/selftest/oracle-nlfs.sh" || exit 1
