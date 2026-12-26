@@ -108,13 +108,17 @@
 
 ### Requirement: 运行方式沿用 testreport 的构建与启动规则
 
-判定器 MUST 支持单进程、MPI、多线程三种运行方式，构建选项、构建期文件和启动命令 MUST 与 `verification/testreport` 对同一实验的做法一致。对不适用的组合，结论 MUST 为 `ERROR`，MUST NOT 跳过后报告 `PASS`。
+判定器 MUST 支持单进程、MPI、多线程三种运行方式，除下述大气输入的分块数外，构建选项、构建期文件和启动命令 MUST 与 `verification/testreport` 对同一实验的做法一致。对不适用的组合，结论 MUST 为 `ERROR`，MUST NOT 跳过后报告 `PASS`。
 
 MPI 运行方式下，`code/` 下每个 `<名字>_mpi` MUST 在构建时取代 `<名字>`；该对拍项第一输入目录（主输入集为 `input`，备用输入集为它自己的目录）里每个 `<名字>.mpi` MUST 在运行目录里充当 `<名字>`，优先于两个输入集里的同名文件。只有第一输入目录里的 `.mpi` 文件参与。这两条替换 MUST NOT 在其它运行方式下发生。多线程运行方式下，充当 `eedata` 的 `eedata.mth` MUST 取自该对拍项的第一输入目录；实验的 `input/eedata.mth` 不存在，或第一输入目录里没有 `eedata.mth` 时，这个组合不适用，主输入集的 `eedata.mth` MUST NOT 用来补备用输入集。纯 Fortran 构建与构建配方 MUST 通过同一组 genmake2 选项得到编译期的替换。
 
 #### Scenario: MPI 运行方式
 - **WHEN** 指定 `RUNMODE=mpi`，且实验有 `code/SIZE.h_mpi`
-- **THEN** 以 genmake2 的 `-mpi` 选项构建，`SIZE.h_mpi` 充当 `SIZE.h`，以该文件中 `nPx*nPy` 个进程启动，每个进程的标准输出和标准错误文件都参与比对
+- **THEN** 以 genmake2 的 `-mpi` 选项构建，`SIZE.h_mpi` 充当 `SIZE.h`（大气输入的特例见下），以该文件中 `nPx*nPy` 个进程启动，每个进程的标准输出和标准错误文件都参与比对
+
+#### Scenario: 立方球大气输入的 MPI 分解
+- **WHEN** 对 `adjustment.cs-32x32x1` 的 `nlfs` 输入指定 `RUNMODE=mpi`
+- **THEN** 仅在该项的私有构建目录中按 `SIZE.h_mpi` 生成 `SIZE.h`，只将 `nSx` 从 11 调整为 12。四个进程覆盖全部 48 个活动块，不使用主输入的空块表。参考指纹区分此布局。主输入仍按四进程各 11 块运行
 
 #### Scenario: MPI 专用的编译期文件
 - **WHEN** 指定 `RUNMODE=mpi`，且实验的 `code/` 下除 `SIZE.h_mpi` 外还有 `CPP_EEOPTIONS.h_mpi`
@@ -208,7 +212,7 @@ MPI 对拍与参考准备 MUST 使用经校验的同一项目工具链进行编�
 
 参考 MUST 始终是锁定版本的纯 Fortran 构建。缓存的参考输出 MUST 只在指纹完全一致时复用；指纹 MUST 包含编译器版本、机器架构、CPU 型号、optfile 的校验和、genmake2 选项、运行方式、MPI 版本和 NetCDF Fortran 软件包版本。
 
-每个作业 MUST 重新检出并构建候选，MUST NOT 复用以前作业的候选构建或候选输出。一个作业里有多个对拍项时，实验与运行方式相同的对拍项 MAY 共用一次构建（参考与候选各一次）；每个对拍项 MUST 各自重新运行。
+每个作业 MUST 重新检出并构建候选，MUST NOT 复用以前作业的候选构建或候选输出。一个作业里有多个对拍项时，实验、运行方式与编译布局均相同的对拍项 MAY 共用一次构建（参考与候选各一次）；每个对拍项 MUST 各自重新运行。
 
 #### Scenario: 指纹一致
 - **WHEN** 某对拍项已有缓存的参考输出，且当前指纹与缓存记录的一致
@@ -223,7 +227,7 @@ MPI 对拍与参考准备 MUST 使用经校验的同一项目工具链进行编�
 - **THEN** 新的作业重新检出、构建和运行候选
 
 #### Scenario: 同一作业内的多个输入集
-- **WHEN** 一个作业依次处理同一实验、同一运行方式的主输入集和两个备用输入集
+- **WHEN** 一个作业依次处理同一实验、同一运行方式及编译布局的主输入集和两个备用输入集
 - **THEN** 候选在这个作业里只构建一次，三个输入集各运行一次并各有自己的结论
 
 ### Requirement: 并发对拍互不干扰

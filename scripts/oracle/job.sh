@@ -45,7 +45,10 @@ elif [ "$#" -ne 10 ]; then
 fi
 DIR=$1 EXP=$2 PIN=$3 CAND=$4 OPTFILE=$5 NJOBS=$6 MODE=$7 GENMAKE_FLAGS=$8
 select_item() {
-  ITEM="$EXP/$INPUT/$RUNMODE"
+  ITEM="$EXP/$INPUT/$RUNMODE" mpi_nsx=""
+  # Only the ocean uses four blank tiles. The atmosphere needs all 48.
+  if [ "$ITEM" = adjustment.cs-32x32x1/nlfs/mpi ]; then mpi_nsx=12; fi
+  build_group="$RUNMODE/$mpi_nsx"
   identity="experiment=$EXP input=$INPUT runmode=$RUNMODE"
   case "$MODE" in
     ref) JOBDIR="$DIR/references/$ITEM/$PIN" record=preparation ;;
@@ -135,6 +138,7 @@ fingerprint() {
   echo "NetCDF Fortran: $nc_version $nc_key"
   echo "prepare_run: check exit status" # an older cache could follow failed preparation
   echo "run mode: $RUNMODE"
+  if [ -n "$mpi_nsx" ]; then echo "MPI layout: nSx=$mpi_nsx"; fi
   if [ "$RUNMODE" = mpi ] || [ "$RUNMODE" = coupled ]; then
     echo "project Open MPI: $mpi_key"
     echo "MPI version: $mpi_version"
@@ -388,9 +392,13 @@ check_lsr() {
 # build_component ROLE BUILD — check each generator log before make depend.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_component() {
-  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name driver="" units=$2 order=LSR
-  if [ "$RUNMODE" = mpi ]; then order=MNC; fi
+  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" driver="" units=$2 order=LSR
   select_driver "$1" "$build" || return 1
+  if [ "$RUNMODE" = mpi ]; then
+    order=MNC
+    mpi_mods "$1" || { build_problem="cannot prepare MPI layout"; return 1; }
+    mods="-mods=../mpi-mods ../code" flags="-mpi $flags"
+  fi
   if [ "$RUNMODE" = mth ] || [ "$RUNMODE" = mpi ]; then
     local -x MAKEFILES="$1.mk"
     output_rules "$1" || { build_problem="cannot prepare $order rules"; return 1; }
@@ -402,15 +410,7 @@ build_component() {
   fi
   (
     cd "$build" || exit 1
-    if [ "$RUNMODE" = mpi ]; then
-      mkdir ../mpi-mods || exit 1
-      for f in ../code/*_mpi; do
-        name=${f##*/}
-        [ -f "$f" ] && ln -s "$f" "../mpi-mods/${name%_mpi}" || exit 1
-      done
-      mods="-mods=../mpi-mods ../code"
-      flags="-mpi $flags"
-    elif [ "$RUNMODE" = coupled ]; then
+    if [ "$RUNMODE" = coupled ]; then
       mods="" # genmake_local supplies MODS and the coupler clears STANDARDDIRS.
       flags="-mpi $flags"
     elif [ "$RUNMODE" = mth ]; then
@@ -478,7 +478,7 @@ prepare_inputs() (
   fi
 )
 
-# Per-mode, per-role marker outside the checkout. A failed build applies to
+# Per-layout, per-role marker outside the checkout. A failed build applies to
 # every remaining input in this group, but a run failure belongs to one case.
 build_once() {
   local state="$1.build" exp_dir="$1/verification/$EXP" part
@@ -775,10 +775,10 @@ sweep_task() {
   done <<< "$items"
   while IFS=$'\t' read -r EXP INPUT RUNMODE; do
     select_item
-    if [ "$previous" != "$RUNMODE" ]; then
+    if [ "$previous" != "$build_group" ]; then
       clear_work
       new_work || exit 2
-      previous=$RUNMODE
+      previous=$build_group
     fi
     echo "oracle: sweep $ITEM"
     # This child owns partial cache entries. The parent owns the checkouts.

@@ -66,6 +66,51 @@ check_hybrid() {
   return 1
 }
 
+# Keep the MPI overlay private to this build. The ocean's 4 x 11 tiles
+# plus four blank tiles cover the cube. nlfs needs 4 x 12 active tiles.
+mpi_mods() (
+  local dir="$1/verification/$EXP" file name
+  if [ -n "$mpi_nsx" ]; then
+    for file in "$1/verification" "$dir" "$dir/code" "$dir/build"; do
+      [ ! -L "$file" ] || exit 1
+    done
+  fi
+  cd "$dir" && mkdir mpi-mods || exit 1
+  if [ -n "$mpi_nsx" ]; then
+    python3 - "$mpi_nsx" <<'PY' || exit 1
+from pathlib import Path
+import re, stat, sys
+
+src = Path("code/SIZE.h_mpi")
+if not stat.S_ISREG(src.lstat().st_mode):
+    sys.exit("not a regular MPI size header")
+# Refuse unfamiliar or ambiguous geometry. Change only the nSx token,
+# preserving every other byte, including fixed-form spacing and comments.
+expected = {b"snx": 16, b"sny": 8, b"nsx": 11, b"nsy": 1, b"npx": 4, b"npy": 1}
+field = re.compile(rb"\b(?:" + b"|".join(expected) + rb")\s*=", re.I)
+lines = src.read_bytes().splitlines(keepends=True)
+for i, line in enumerate(lines):
+    code = line.split(b"!", 1)[0].rstrip()
+    if line[:1] in b"Cc*" or not field.search(code):
+        continue
+    m = re.fullmatch(rb"     &[ \t]*([a-zA-Z]+)[ \t]*=[ \t]*([0-9]+)[ \t]*,", code)
+    if not m or expected.pop(m[1].lower(), None) != int(m[2]):
+        sys.exit("unexpected nlfs MPI geometry")
+    if m[1].lower() == b"nsx":
+        lines[i] = line[:m.start(2)] + sys.argv[1].encode("ascii") + line[m.end(2):]
+if expected:
+    sys.exit("incomplete nlfs MPI geometry")
+with open("mpi-mods/SIZE.h", "xb") as out:
+    out.writelines(lines)
+PY
+  fi
+  for file in code/*_mpi; do
+    name=${file##*/}
+    if [ -n "$mpi_nsx" ] && [ "$name" = SIZE.h_mpi ]; then continue; fi
+    [ -f "$file" ] && ln -s "../$file" "mpi-mods/${name%_mpi}" || exit 1
+  done
+)
+
 # MNC's first-free mkdir must run in rank order. Every rank enters
 # MNC_READPARMS, including ranks which do not request a directory.
 # SINGLE_DISK_IO would put a second collective in OPEN_COPY_DATA_FILE.

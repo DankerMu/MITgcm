@@ -197,6 +197,10 @@ case " $options " in
     first=${mods%% *}
     [ "$1" = "-mods=$first ../code" ] || exit 1
     for header in SIZE.h CPP_EEOPTIONS.h EXTRA.h; do
+      if [ "$header" = SIZE.h ] && [ -f ../code/atmosphere ] && [ ! -L "$first/$header" ]; then
+        cmp "$first/$header" ../code/atmosphere || exit 1
+        continue
+      fi
       [ -L "$first/$header" ] && cmp "$first/$header" "../code/${header}_mpi" || exit 1
     done
     touch mpi-build ;;
