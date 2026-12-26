@@ -55,6 +55,7 @@ echo 'exit 1' >> "$cpl_dir/input_ocn/prepare_run" # icedyn has its own
 commit_job task-coupled
 task_coupled=$job_sha
 job_git checkout --quiet pin
+. "$repo_root/scripts/selftest/oracle-hybrid.sh" || exit 1
 fresh_job task
 job_runmode=mpi prepare_job "$job_dir" exp1 "$task_pin" "$task_pin" || exit 1
 task_batch="$job_dir/batch"
@@ -77,7 +78,7 @@ task_rows() {
   while IFS=$'\t' read -r exp input mode; do
     folder="$task_jobs/$exp/$input/$mode/$2"
     { read -r status && read -r detail; } < "$folder/verdict" || return 1
-    [[ $detail = "experiment=$exp input=$input runmode=$mode candidate=$2 pin=$1 files="* ]] || return 1
+    [[ $detail = "experiment=$exp input=$input runmode=$mode candidate=$2 pin=$1 build=${task_kind:-pure} files="* ]] || return 1
     grep -Fxq "oracle: $status — $detail" "$folder/slurm.log" || return 1
     if [ "$exp" = exp1 ] && [ "$status" = PASS ]; then
       data=input
@@ -203,3 +204,9 @@ expect_accept "task: LSR two threads" diff "$mth_expected" "$job_dir/cache/$mth_
   for _ in 1 2 3 4; do printf '%s\n' 1Rwarn 2Rwarn 3Rwarn 1R1.25 2R1.25 3R1.25; done
 } > "$job_root/lsr-three"
 expect_accept "task: LSR three threads" diff "$job_root/lsr-three" "$job_dir/cache/$mth_lsr"/*/exp1/Patch/mth/STDERR.0000
+
+printf 'exp1\t%s\t%s\n' input single 1 single input mth > "$task_list"
+hybrid_task=$(job_git rev-parse hybrid-task)
+task_kind=hybrid task_expect "hybrid per mode" 0 "$hybrid_task" "$hybrid_task" "PASS PASS PASS" "ref cand ref cand"
+HYBRID_FAULT=failed task_kind=hybrid task_expect "hybrid failure reused" 1 "$hybrid_task" "$hybrid_task" "FAIL FAIL FAIL" "cand cand"
+expect_accept "task: hybrid error preserved" grep -Fq 'recipe failed' "$task_jobs/exp1/1/single/$hybrid_task/verdict"

@@ -146,7 +146,7 @@ expect_item "early reference preserved comparison" 1 "=oracle: FAIL — previous
 # Each comparison and its readback must name the exact same item and outcome.
 item_reference=$job_pin
 compare_item() {
-  local label="$1" code="$2" line="=oracle: $3 — experiment=exp1 input=input runmode=single candidate=$4 pin=$item_reference files=$5 — $6"
+  local label="$1" code="$2" line="=oracle: $3 — experiment=exp1 input=input runmode=single candidate=$4 pin=$item_reference build=pure files=$5 — $6"
   expect_item "$label" "$code" "$line" bash "$hpc" compare exp1 "$4" input single
   expect_item "$label readback" "$code" "$line" bash "$hpc" result exp1 "$4"
   if [ "$code" -eq 1 ]; then # make maps a recipe's exit 1 to exit 2
@@ -156,7 +156,7 @@ compare_item() {
 # Format fields directly: a pin ending in 4 also contains "4 files=".
 expected_pass() {
   local input=${4:-input} cand=${5:-$job_same} pin=${6:-$job_pin}
-  echo "=oracle: PASS — experiment=$1 input=$input runmode=$2 candidate=$cand pin=$pin files=$3 — $1: candidate $cand reproduces pin $pin — compare: 1 monitor lines and $3 files identical."
+  echo "=oracle: PASS — experiment=$1 input=$input runmode=$2 candidate=$cand pin=$pin build=${7:-pure} files=$3 — $1: candidate $cand reproduces pin $pin — compare: 1 monitor lines and $3 files identical."
 }
 item_pass=$(expected_pass exp1 single 4)
 item_mpi=$(expected_pass exp1 mpi 28)
@@ -297,7 +297,7 @@ for item_pair in alt/single input/mth input/unknown; do
   item_reason="unsupported input or run mode"
   if [ "$item_input" = alt ]; then item_reason="missing input directory input.alt at $job_pin"; fi
   if [ "$item_mode" = mth ]; then item_reason="missing input/eedata.mth at $job_pin"; fi
-  item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin files=0 — $item_reason"
+  item_error="=oracle: ERROR — experiment=$item_id candidate=$job_different pin=$job_pin build=pure files=0 — $item_reason"
   expect_item "unsupported $item_pair" 2 "$item_error" make -s compare EXP=exp1 REV="$job_different" INPUT="$item_input" RUNMODE="$item_mode"
   expect_item "unsupported $item_pair readback" 2 "$item_error" bash "$hpc" result exp1 "$job_different" "$item_input" "$item_mode"
   expect_item "unsupported preparation $item_pair" 2 "reference for $item_id at $job_pin: $item_reason" \
@@ -316,6 +316,39 @@ expect_item "embedded newline" 2 "invalid input" bash "$hpc" result exp1 HEAD $'
 expect_item "shell metacharacters" 2 "invalid run mode" make -s compare 'RUNMODE=single"; touch escaped; echo "'
 expect_item "literal make argument" 2 "invalid input" make -s compare 'INPUT=$(shell touch escaped)'
 expect_accept "oracle case: make passed a literal argument" test ! -e escaped
+
+# A prior candidate with its own recipe, selected through both configured keys.
+cp constraints.yaml "$tmp/hybrid-settings"
+rewrite_constraint '^      recipe: .*$' '      recipe: "cxx/another.sh"'
+rewrite_constraint '^      entry_symbol: .*$' '      entry_symbol: "configured_driver_"'
+hybrid_other=$(job_git rev-parse hybrid-other)
+hybrid_pass=$(expected_pass exp2 single 4 input "$hybrid_other" "$job_pin" hybrid)
+expect_item "configured hybrid" 0 "$hybrid_pass" HYBRID_ENTRY=configured_driver_ make -s compare EXP=exp2 REV="$hybrid_other"
+expect_item "configured hybrid readback" 0 "$hybrid_pass" make -s compare-result EXP=exp2 REV="$hybrid_other"
+expect_item "configured hybrid summary" 0 "$hybrid_pass job=unknown" make -s sweep-result EXPS=exp2 REV="$hybrid_other"
+hybrid_record="$item_dir/jobs/exp2/input/single/$hybrid_other/verdict"
+cp "$hybrid_record" "$tmp/hybrid-verdict"
+for corruption in 's/build=hybrid/build=other/' 's/files=4/files=3/' 's/input=input/input=Wrong/'; do
+  sed "$corruption" "$tmp/hybrid-verdict" > "$hybrid_record"
+  expect_item "damaged hybrid $corruption" 2 "invalid verdict" make -s compare-result EXP=exp2 REV="$hybrid_other"
+done
+mv "$tmp/hybrid-verdict" "$hybrid_record"
+for key in recipe entry_symbol; do
+  cp "$tmp/hybrid-settings" constraints.yaml
+  rewrite_constraint "^      $key: .*$" ""
+  expect_item "missing hybrid $key" 2 "hybrid.$key" make -s compare
+  expect_accept "missing $key stops submission" test ! -s "$item_calls"
+  cp "$tmp/hybrid-settings" constraints.yaml
+  rewrite_constraint "^      $key: .*$" "      $key: ../invalid"
+  expect_item "invalid hybrid $key" 2 "invalid hybrid settings" make -s compare
+  expect_accept "invalid $key stops submission" test ! -s "$item_calls"
+done
+cp "$tmp/hybrid-settings" constraints.yaml
+for file in main.F glue.h; do
+  expect_item "configured glue $file" 1 "missing entry symbol" HYBRID_FAULT=absent bash "$hpc" compare exp2 "src-$file"
+done
+expect_item "cannot stage build rules" 2 "cannot upload build rules" STUB_DROP='*build.sh*' make -s compare
+expect_item "cannot stage hybrid settings" 2 "cannot upload hybrid settings" STUB_DROP='*hybrid.pin*' make -s compare
 
 rm -f "$item_jobs/input/single/$job_broken/verdict" || exit 1
 item_reference=$job_broken
@@ -355,7 +388,7 @@ input_case() {
 # The input must be present on both sides, even with a warm reference.
 missing_input() {
   local label=$1 revision=$2 missing=$3 at=$4 line
-  line="=oracle: ERROR — experiment=exp1 input=Choice runmode=single candidate=$revision pin=$input_reference files=0 — missing input directory $missing at $at"
+  line="=oracle: ERROR — experiment=exp1 input=Choice runmode=single candidate=$revision pin=$input_reference build=pure files=0 — missing input directory $missing at $at"
   : > "$JOB_BUILDS"
   expect_item "$label" 2 "$line" make -s compare INPUT=Choice REV="$revision"
   expect_item "$label readback" 2 "$line" make -s compare-result INPUT=Choice REV="$revision"
@@ -457,7 +490,7 @@ expect_item "threaded alternate missing" 2 "input=Patch runmode=mth
 missing input.Patch/eedata.mth at $mth_primary" make -s compare INPUT=Patch RUNMODE=mth REV="$mth_primary"
 
 input_pin "$cpl_pin"
-cpl_ok="oracle: PASS — experiment=$cpl input=input runmode=coupled candidate=$cpl_pin pin=$cpl_pin files=16"
+cpl_ok="oracle: PASS — experiment=$cpl input=input runmode=coupled candidate=$cpl_pin pin=$cpl_pin build=pure files=16"
 job_git config --local mitgcm.mpiNode qn07
 expect_item "coupled default" 0 "$cpl_ok" STUB_NODE=qn07 make -s compare EXP="$cpl" REV="$cpl_pin"
 expect_item "coupled default reference" 0 "reference for $cpl input=input runmode=coupled at $cpl_pin is ready

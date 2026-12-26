@@ -253,6 +253,10 @@ finish() {
   if [ "${1:-}" = 2 ] && [ "$status" != ERROR ]; then
     die "NetCDF Fortran preparation error record unavailable"
   fi
+  if [[ $data = *$'\nexperiment='* ]]; then
+    python3 "$ROOT/scripts/oracle/sweep.py" record "$exp" "$input" "$runmode" "$sha" <<< "$data" 2>/dev/null ||
+      die "invalid verdict for $display"
+  fi
   [ -n "$detail" ] || status=""
   if [ "$mode" = result ] && [ -n "$status" ]; then
     print_log "tail -n 25"
@@ -338,6 +342,26 @@ else
 fi
 ssh_do "cat > '$jobdir/job.sh'" < "$ROOT/scripts/oracle/job.sh" > /dev/null ||
   die "cannot upload job.sh (exit status $?)"
+ssh_do "cat > '$jobdir/build.sh'" < "$ROOT/scripts/oracle/build.sh" > /dev/null || die "cannot upload build rules"
+if [ "$mode" != ref ]; then
+  recipe=$(constraint refactor_contract.oracle.hybrid.recipe 2>/dev/null) || die "cannot read hybrid.recipe"
+  symbol=$(constraint refactor_contract.oracle.hybrid.entry_symbol 2>/dev/null) || die "cannot read hybrid.entry_symbol"
+  root=$(constraint stack.cxx_root 2>/dev/null) || die "cannot read stack.cxx_root"
+  src=$(constraint stack.source_layout.cxx_source_dir 2>/dev/null) || die "cannot read C++ directory"
+  glue=$(constraint stack.source_layout.fortran_dir 2>/dev/null) || die "cannot read Fortran directory"
+  for dir in "$root" "$src" "$glue"; do check_component "$dir" "source directory"; done
+  extensions=""
+  for key in stack.cxx_source_extensions stack.source_layout.{fortran_sources,fortran_headers}; do
+    list=$(constraint "$key" 2>/dev/null) || die "cannot read $key"
+    [ -n "$list" ] || die "empty $key"
+    extensions="${extensions:+$extensions|}${list//$'\n'/|}"
+  done
+  settings="$recipe $symbol $root/$src $root/$glue $extensions"
+  # shellcheck source=scripts/oracle/build.sh
+  . "$ROOT/scripts/oracle/build.sh" || die "cannot load build rules"
+  if [[ $settings = *$'\n'* ]] || ! hybrid_settings <<< "$settings"; then die "invalid hybrid settings"; fi
+  ssh_do "cat > '$jobdir/hybrid.pin'" > /dev/null <<< "$settings" || die "cannot upload hybrid settings"
+fi
 nc_version=$(constraint refactor_contract.oracle.netcdf_fortran.version) || exit 2
 nc_dev=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff_dev_sha256) || exit 2
 nc_lib=$(constraint refactor_contract.oracle.netcdf_fortran.libnetcdff7_sha256) || exit 2

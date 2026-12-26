@@ -63,7 +63,7 @@ publish() {
 }
 files=0 # no comparison attempted yet
 verdict() {
-  local detail="$identity pin=$PIN files=$files — $2" origin="" digest
+  local detail="$identity pin=$PIN${build_kind:+ build=$build_kind} files=$files — $2" origin="" digest
   # A task can finish before sbatch returns its receipt. The batch name
   # disambiguates reused job numbers. Verify the receipt at readback.
   if [ -n "$batch" ]; then
@@ -320,25 +320,6 @@ launch_mpi() (
   "$MPI_HOME/bin/mpirun" --oversubscribe "$@"
 )
 
-# check_packages LOG — genmake2 can remove several requested packages and
-# still exit zero. Return their names on a single line for the stored record.
-check_packages() {
-  local disabled
-  if [ ! -f "$1" ] || [ -L "$1" ] || [ ! -s "$1" ] ||
-    ! disabled=$(LC_ALL=C awk -F '"' '
-      /^[[:space:]]*Due to this failure, the "[^"]+" package is now DISABLED[.][[:space:]]*$/ {
-        printf "%s%s", separator, $2
-        separator = ", "
-      }' "$1"); then
-    echo "cannot read genmake.out"
-    return 1
-  fi
-  if [ -n "$disabled" ]; then
-    echo "genmake2 disabled packages: $disabled"
-    return 1
-  fi
-}
-
 # Both LSR solvers decide convergence from global maxima (flex uses global
 # residuals or zero). Only their two collective calls can use a barrier.
 # genmake2 uses DEFINES in the .F -> .f (or .for) recipe. Give each unit
@@ -389,6 +370,11 @@ check_lsr() {
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_component() {
   local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name
+  local driver="" units=$2
+  if [ "$build_kind" = hybrid ] && [ "$1" = "$work/cand" ] && [ "${build##*/}" != build_cpl ]; then
+    prepare_hybrid "$1" "$build" || return 1
+    driver="$1/$recipe" units="$build.hybrid"
+  fi
   if [ "$RUNMODE" = mth ]; then
     local -x MAKEFILES="$1.mk"
     lsr_rules "$1" || { build_problem="cannot prepare LSR rules"; return 1; }
@@ -414,11 +400,15 @@ build_component() {
     elif [ "$RUNMODE" = mth ]; then
       flags="-omp $flags"
     fi
+    set -- ${mods:+"$mods"} "-of=../../../tools/build_options/$OPTFILE" $flags
+    if [ -n "$driver" ]; then exec "$driver" "$@"; fi
     # genmake2 deletes and recreates its own genmake.log during startup.
-    ../../../tools/genmake2 ${mods:+"$mods"} "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.out 2>&1
+    ../../../tools/genmake2 "$@" > genmake.out 2>&1
   )
   local genmake_status=$?
-  if ! build_problem=$(check_packages "$build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
+  if [ -n "$driver" ]; then
+    check_hybrid "$build" "$genmake_status" || return 1
+  elif ! build_problem=$(check_packages "$build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
     cd "$build" &&
       make depend > depend.log 2>&1 &&
       make "-j$NJOBS" > make.log 2>&1
@@ -434,7 +424,7 @@ build_component() {
     fi
     return 1
   fi
-  if [ "$RUNMODE" = mth ] && ! check_lsr "$build"; then
+  if [ "$RUNMODE" = mth ] && { [ ! -d "$units" ] || [ -L "$units" ] || ! check_lsr "$units"; }; then
     build_problem="cannot verify collective LSR messages"
     return 1
   fi
@@ -595,7 +585,13 @@ new_work() {
 }
 
 run_item() {
-  local harness="${batch:-$JOBDIR}"
+  local harness="${batch:-$JOBDIR}" build_kind="" recipe entry_symbol source_dir glue_dir extensions
+  # shellcheck source=scripts/oracle/build.sh
+  . "$harness/build.sh" || give_up "cannot load build rules"
+  if [ "$MODE" = compare ]; then
+    hybrid_settings < "$harness/hybrid.pin" || give_up "invalid hybrid settings"
+    build_kind=$(candidate_kind) || give_up "could not check out the candidate $CAND"
+  fi
   nc_install=$(python3 "$harness/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null) ||
     give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
   read -r nc_version nc_key <<< "$nc_install"

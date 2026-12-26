@@ -185,7 +185,7 @@ $totals PASS=3 FAIL=0 ERROR=0" ACCOUNT_IDS=316 bash "$hpc" sweep-result
   stub="$tmp/stub" expect_item "failed single rerun" 2 "the candidate build or run failed" \
     SLURM_JOB_ID=4711 JOB_EXCH2=wrong make -s compare
   expect_item "single failure wins over array PASS" 1 "$expected
-=oracle: FAIL — $first files=0 — the candidate build or run failed job=4711
+=oracle: FAIL — $first build=pure files=0 — the candidate build or run failed job=4711
 $totals PASS=2 FAIL=1 ERROR=0" bash "$hpc" sweep-result
   stub="$tmp/stub" expect_item "successful single rerun" 0 "$item_pass" SLURM_JOB_ID=4711 make -s compare
   stub="$tmp/stub" expect_item "reference after single rerun" 0 "=oracle: $item_ref is ready" make -s oracle-ref
@@ -204,11 +204,11 @@ $totals PASS=3 FAIL=0 ERROR=0" make -s sweep-result
   stub="$tmp/stub" expect_item "queued comparison fails" 2 "libnetcdff7 checksum" \
     SLURM_JOB_ID=4711 STUB_ACTION=libnetcdff7 make -s compare
   expect_item "compute error keeps its job" 2 "$expected
-=oracle: ERROR — $first files=0 — NetCDF Fortran: libnetcdff7 checksum mismatch job=4711
+=oracle: ERROR — $first build=pure files=0 — NetCDF Fortran: libnetcdff7 checksum mismatch job=4711
 $totals PASS=2 FAIL=0 ERROR=1" bash "$hpc" sweep-result
   stub="$tmp/stub" expect_item "preflight stopped before submission" 2 "libnetcdff7 checksum" \
     SLURM_JOB_ID=4711 make -s compare
   expect_item "preflight cannot claim compute job" 2 "$expected
-=oracle: ERROR — $first files=0 — NetCDF Fortran: libnetcdff7 checksum mismatch job=unknown" bash "$hpc" sweep-result
+=oracle: ERROR — $first build=pure files=0 — NetCDF Fortran: libnetcdff7 checksum mismatch job=unknown" bash "$hpc" sweep-result
 }
 sweep_provenance
