@@ -15,13 +15,11 @@
 #   OPTFILE  file name under tools/build_options/
 #   NJOBS    parallel make jobs
 #   MODE     ref (build and run the reference) | compare (also the candidate)
-#   GENMAKE_FLAGS  extra genmake2 options, from constraints.yaml
-#                  refactor_contract.oracle.genmake_flags (may be empty)
+#   GENMAKE_FLAGS  optional genmake2 options from refactor_contract.oracle.genmake_flags
 #   INPUT RUNMODE  input or the suffix of input.NAME, and run mode from hpc.sh
 #
-# Reference and candidate get separate checkouts and are built and run in-tree,
-# the way verification/testreport does, on the same kind of node: the
-# reference is only valid for the compiler and CPU it was produced on.
+# Each role builds and runs in its own checkout, as in verification/testreport.
+# Cached references require the original compiler and CPU.
 #
 # Layout of DIR. Jobs that run at the same time share repo.git, which they only
 # read, and the cache, where an entry is either complete or absent.
@@ -63,7 +61,7 @@ publish() {
 }
 files=0 # no comparison attempted yet
 verdict() {
-  local detail="$identity pin=$PIN files=$files — $2" origin="" digest
+  local detail="$identity pin=$PIN${build_kind:+ build=$build_kind} files=$files — $2" origin="" digest
   # A task can finish before sbatch returns its receipt. The batch name
   # disambiguates reused job numbers. Verify the receipt at readback.
   if [ -n "$batch" ]; then
@@ -331,7 +329,7 @@ check_packages() {
         separator = ", "
       }' "$1"); then
     echo "cannot read genmake.out"
-    return 1
+    return 2 # No safe log to print on recipe failure.
   fi
   if [ -n "$disabled" ]; then
     echo "genmake2 disabled packages: $disabled"
@@ -388,7 +386,8 @@ check_lsr() {
 # build_component ROLE BUILD — check each generator log before make depend.
 # shellcheck disable=SC2086  # intended: GENMAKE_FLAGS is a list of options
 build_component() {
-  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name
+  local build=$2 mods=-mods=../code flags="$GENMAKE_FLAGS" f name driver="" units=$2
+  select_driver "$1" "$build" || return 1
   if [ "$RUNMODE" = mth ]; then
     local -x MAKEFILES="$1.mk"
     lsr_rules "$1" || { build_problem="cannot prepare LSR rules"; return 1; }
@@ -414,11 +413,15 @@ build_component() {
     elif [ "$RUNMODE" = mth ]; then
       flags="-omp $flags"
     fi
+    set -- ${mods:+"$mods"} "-of=../../../tools/build_options/$OPTFILE" $flags
+    if [ -n "$driver" ]; then exec "$driver" "$@"; fi
     # genmake2 deletes and recreates its own genmake.log during startup.
-    ../../../tools/genmake2 ${mods:+"$mods"} "-of=../../../tools/build_options/$OPTFILE" $flags > genmake.out 2>&1
+    ../../../tools/genmake2 "$@" > genmake.out 2>&1
   )
   local genmake_status=$?
-  if ! build_problem=$(check_packages "$build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
+  if [ -n "$driver" ]; then
+    check_hybrid "$build" "$genmake_status" || return 1
+  elif ! build_problem=$(check_packages "$build/genmake.out") || [ "$genmake_status" -ne 0 ] || ! (
     cd "$build" &&
       make depend > depend.log 2>&1 &&
       make "-j$NJOBS" > make.log 2>&1
@@ -434,7 +437,7 @@ build_component() {
     fi
     return 1
   fi
-  if [ "$RUNMODE" = mth ] && ! check_lsr "$build"; then
+  if [ "$RUNMODE" = mth ] && { [ ! -d "$units" ] || [ -L "$units" ] || ! check_lsr "$units"; }; then
     build_problem="cannot verify collective LSR messages"
     return 1
   fi
@@ -595,7 +598,10 @@ new_work() {
 }
 
 run_item() {
-  local harness="${batch:-$JOBDIR}"
+  local harness="${batch:-$JOBDIR}" build_kind="" recipe entry_symbol source_dir glue_dir extensions
+  # shellcheck source=scripts/oracle/build.sh
+  . "$harness/build.sh" || give_up "cannot load build rules"
+  select_build || give_up "cannot read build settings"
   nc_install=$(python3 "$harness/netcdf-fortran.py" "$nc_action" "$DIR" 2>/dev/null) ||
     give_up "NetCDF Fortran: ${nc_install:-installer unavailable}"
   read -r nc_version nc_key <<< "$nc_install"
@@ -605,7 +611,6 @@ run_item() {
     exit 0
   fi
   export NETCDF_ROOT="$DIR/netcdf-fortran/$nc_key/prefix"
-
   echo "oracle: $identity mode=$MODE pin=$PIN genmake_flags=\"$GENMAKE_FLAGS\""
   parts=("")
   if [ "$EXP" = cpl_aim+ocn ]; then
@@ -658,9 +663,7 @@ run_item() {
       ;;
     *) give_up "unsupported input or run mode" ;;
   esac
-
   [ -n "$work" ] || new_work || give_up "could not create a directory for the checkouts"
-
   # ── Reference ──────────────────────────────────────────────────
   want=$(fingerprint) || give_up "could not read tools/build_options/$OPTFILE at the oracle pin $PIN"
   id=$(printf '%s\n' "$want" | sha1sum | cut -d ' ' -f 1)
@@ -686,18 +689,15 @@ run_item() {
     store "$work/ref/$run_path"
     echo "oracle: reference for $EXP at $PIN built and run, fingerprint $id"
   fi
-
   if [ "$MODE" = ref ]; then
     publish ready "$ITEM/$PIN"
     exit 0
   fi
-
   # ── Candidate: always build and run the fresh checkout ────────
   build_and_run "$work/cand" "$cand_ranks" || {
     verdict FAIL "the candidate build or run failed${build_problem:+: $build_problem}"
     exit 1
   }
-
   files=unknown # until the comparator reports how many files it compared
   summary=$(python3 "$harness/compare-runs.py" "$RUNMODE" "$entry" "$work/cand/$run_path" 2>&1)
   rc=$?

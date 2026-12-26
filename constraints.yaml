@@ -390,6 +390,9 @@ refactor_contract:
     # an existing path, added only with the owner's review.
     interop_allowlist: []
     smoke_experiment: "tutorial_barotropic_gyre"
+    hybrid:
+      recipe: "cxx/build-hybrid.sh"
+      entry_symbol: "mitgcm_cxx_driver_"
     sweep:
       max_parallel_jobs: 8  # Limit simultaneous checkouts and builds on shared storage.
       max_core_hours: 300  # Bound a full sweep even when a job stops making progress.

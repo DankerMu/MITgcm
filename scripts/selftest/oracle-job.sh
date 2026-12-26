@@ -86,6 +86,7 @@ STUB
 # subdirectory and unreadable (which stops a copy only if this is not run as root).
 cat > "$JOB_MODEL" <<'FAKE'
 #!/bin/sh
+if [ -n "${JOB_HYBRID_TRACE:-}" ]; then echo ran >> "$JOB_HYBRID_TRACE"; fi
 if [ -f ./model-coupled ]; then exec /bin/bash ./model-coupled "$0"; fi
 if [ -f ../code/inspect-inputs ]; then echo "${PWD##*/}" >> "$JOB_BUILDS.runs"; fi
 if [ -f ../code/inspect-threads ]; then
@@ -289,6 +290,8 @@ prepare_job() {
     job_record=preparation
   fi
   mkdir -p "$job_out" && cp "$job_comparator" "$job_out/compare-runs.py" || return 125
+  cp "$fx/scripts/oracle/build.sh" "$job_out/" || return 125
+  echo 'cxx/build-hybrid.sh mitgcm_cxx_driver_ cxx/src cxx/fortran cpp|cc|cxx|hpp|hh|ipp|inl|F|F90|h' > "$job_out/hybrid.pin"
   cp "$fx/scripts/oracle/netcdf-fortran.py" "$job_out/" || return 125
   echo "4.6+fixture $nc_dev $nc_lib" > "$job_out/netcdf-fortran.pin"
   if [ "$job_runmode" = mpi ] || [ "$job_runmode" = coupled ]; then
@@ -404,6 +407,7 @@ netcdf_job() (
   prepare_job "$@" && cd "$dir" &&
     on_stub USER=zoltan /bin/bash "$fx/scripts/oracle/job.sh" "$@" prepare-netcdf
 )
+git clone --quiet --bare "$job_source" "$tmp/netcdf-race/repo.git" || exit 1
 netcdf_job compare > "$tmp/netcdf-compare.log" 2>&1 &
 nc_pid=$!
 expect_accept "NetCDF concurrent reference" netcdf_job ref

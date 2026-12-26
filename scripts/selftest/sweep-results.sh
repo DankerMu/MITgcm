@@ -85,7 +85,7 @@ SSH
   # Use the serial tasks to test independent damage in a single request.
   local fault number=0 selected="" expected="" path id reason record
   for fault in status empty missing extra tail cut blank fields experiment input mode candidate pin \
-      no-proof file-count monitor zero junk ready encoding directory symlink parent-link control wrong-proof; do
+      no-proof file-count monitor zero junk ready encoding directory symlink parent-link control wrong-proof build duplicate-build; do
     number=$((number + 1))
     selected="$selected $number"
     id="experiment=$number input=input runmode=single candidate=$candidate pin=$job_pin"
@@ -102,6 +102,8 @@ $id files=4 — $reason"
       cut) printf '%s' "$record" > "$path" ;;
       blank) record="FAIL"$'\n'"$id files=0 —   " ;;
       fields) record="FAIL"$'\n'"$id files=1x — broken" ;;
+      build) record=${record/files=/build=other files=} ;;
+      duplicate-build) record=${record/files=/build=pure build=hybrid files=} ;;
       experiment) record=${record/experiment=$number/experiment=1} ;;
       input) record=${record/input=input/input=other} ;;
       mode) record=${record/runmode=single/runmode=double} ;;
@@ -127,7 +129,7 @@ $id files=4 — $reason"
     esac
     expected="$expected=oracle: ERROR — $id files=0 — invalid verdict job=unknown"$'\n'
   done
-  expect_item "damaged records do not mask valid ones" 2 "${expected}=sweep: candidate=$candidate experiments=26 cases=26 PASS=1 FAIL=0 ERROR=25" \
+  expect_item "damaged records do not mask valid ones" 2 "${expected}=sweep: candidate=$candidate experiments=28 cases=28 PASS=1 FAIL=0 ERROR=27" \
     EXPS="$selected 52" bash "$hpc" sweep-result
   mv "$jobs" "$tmp/damaged-jobs" && mv "$tmp/saved-jobs" "$jobs" || exit 1
 
